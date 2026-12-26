@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Tests: the fancy-conformance pin moved from 0.69.0 to 0.70.0 (dev-only). No runtime change; nothing to do.
 - Tests: this package now runs the shared `fancy-conformance` suites it
   implements, `exchange/csv`, `exchange/number-display` and `shared/decimal`,
   through a new dev dependency. No disagreement with PHP or Python was found.
