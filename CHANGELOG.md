@@ -10,6 +10,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Tests: this package now runs the shared `fancy-conformance` suites it
+  implements, `exchange/csv`, `exchange/number-display` and `shared/decimal`,
+  through a new dev dependency. No disagreement with PHP or Python was found.
+  Test-only; nothing to do.
+
 ### Security
 
 - Patch the Vite development dependency tree for GHSA-p4f5-76q4-ffq7; dev-server only; the published package is unchanged.

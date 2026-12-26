@@ -182,6 +182,14 @@ guide never names; it cannot tell whether a new option or behaviour is
 described, which is what the review is for. Regenerate the JSON as
 `JSON.stringify({ guide }, null, 2) + "\n"` from the LF markdown.
 
+## Shared fixtures
+
+`tests/conformance.test.ts` runs the `fancy-conformance` suites this package
+implements, and prints the ones that name it but cover PHP's `Exchange`
+namespace, which is not ported beyond the CSV writer. Port one and its suite
+moves from `NOT_IMPLEMENTED` to `SUITES`. The suite version is pinned by
+`PINNED_SUITE_VERSION`: move it with the devDependency.
+
 ## Testing
 
 `npm test` (vitest) and `npm run lint` (`tsc --noEmit`). `tests/ported-php/`
