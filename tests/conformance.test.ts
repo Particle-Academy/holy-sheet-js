@@ -21,7 +21,7 @@ import { formatFloat, numericStringToNumber } from "../src/util";
  */
 
 /** Moved deliberately, with the range in package.json. A pin that follows disk asserts nothing. */
-const PINNED_SUITE_VERSION = "0.72.0";
+const PINNED_SUITE_VERSION = "0.75.0";
 
 type Any = any; // eslint-disable-line @typescript-eslint/no-explicit-any -- rows are JSON
 

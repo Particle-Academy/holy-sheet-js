@@ -83,6 +83,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   implements, `exchange/csv`, `exchange/number-display` and `shared/decimal`,
   through a new dev dependency. No disagreement with PHP or Python was found.
   Test-only; nothing to do.
+- Tests: the fancy-conformance pin moved from 0.72.0 to 0.75.0 (dev-only), and its
+  `spreadsheet/*` suites run here. No runtime change; nothing to do.
 
 ### Fixed
 
