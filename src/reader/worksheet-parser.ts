@@ -4,8 +4,8 @@ import type { CellFormat } from "../workbook/cell-format";
 import type { CellPrimitive } from "../schema/types";
 import { MergedRegion } from "../workbook/merged-region";
 import { Sheet, type PrintSetup } from "../workbook/sheet";
-import { parseDataValidations } from "./data-validations-parser";
-import type { ReadLimits } from "./read-limits";
+import { parseDataValidations, type DefinedNames } from "./data-validations-parser";
+import { textBytes, type ReadLimits } from "./read-limits";
 import { renderSi } from "./shared-strings-parser";
 import { at, el, els, parseXml, type XmlNode } from "./xml";
 
@@ -19,17 +19,19 @@ export const WorksheetParser = {
     sharedStrings: string[] = [],
     limits: ReadLimits | null = null,
     /** Every sheet being read, and what each name means here: what a list may point at. */
-    sheetNames: string[] = [name],
-    definedNames: ReadonlyMap<string, string> = new Map(),
+    sheetNames: string[] | ReadonlySet<string> = [name],
+    definedNames: DefinedNames = new Map(),
     date1904 = false,
+    /** Whether another sheet was read from this same part, so that these cells are copies. */
+    again = false,
   ): Sheet {
     // Counted while streaming, BEFORE the parse builds the tree: a limit checked
     // on the parsed part would come after the memory was spent.
-    limits?.worksheetPart(worksheetXml);
+    limits?.worksheetPart(worksheetXml, again);
     const xml = parseXml(worksheetXml);
     if (!xml) return new Sheet(name);
 
-    const cells = parseCells(xml, stylesIndex, comments, sharedStrings);
+    const cells = parseCells(xml, stylesIndex, comments, sharedStrings, limits);
     const merges = parseMerges(xml);
     const columnWidths = parseColumnWidths(xml);
     const [frozenRows, frozenCols] = parseFrozen(xml);
@@ -109,8 +111,10 @@ function parseCells(
   stylesIndex: (CellFormat | null)[],
   comments: Record<string, CellComment>,
   sharedStrings: string[],
+  limits: ReadLimits | null,
 ): Map<string, Cell> {
   const cells = new Map<string, Cell>();
+  const sizes: number[] = [];
   const sheetData = el(xml, "sheetData");
   if (!sheetData) return cells;
 
@@ -139,6 +143,8 @@ function parseCells(
       } else if (type === "s" && v) {
         const idx = parseInt(v.text, 10);
         value = sharedStrings[idx] ?? "";
+        // Text the file has once and every one of these cells has again.
+        if (value !== "") limits?.repeatedText((sizes[idx] ??= textBytes(value)));
       } else if (v) {
         value = coerceValue(v.text, type);
       }
@@ -173,16 +179,46 @@ function parseMerges(xml: XmlNode): MergedRegion[] {
 }
 
 function parseColumnWidths(xml: XmlNode): Map<number, number> {
-  const out = new Map<number, number>();
+  const given: Array<[min: number, max: number, width: number]> = [];
   for (const col of els(el(xml, "cols"), "col")) {
     if (col.attrs["customWidth"] === undefined) continue;
-    const min = parseInt(col.attrs["min"] ?? "0", 10);
+    const min = Math.max(0, parseInt(col.attrs["min"] ?? "0", 10));
     const max = parseInt(col.attrs["max"] ?? "0", 10);
     const excelWidth = Number(col.attrs["width"] ?? "0");
-    const px = excelWidth * 7 + 5;
-    for (let i = min; i <= max; i++) out.set(i - 1, Math.round(px));
+    if (min <= max) given.push([min, max, Math.round(excelWidth * 7 + 5)]);
   }
+
+  // Definitions may cover the same columns, and the last one counts. Each column
+  // is still written once: a first pass puts the columns in the order they are
+  // first named in, a second, from the end, gives each its width.
+  const out = new Map<number, number>();
+  eachOnce(given, (column) => out.set(column - 1, 0));
+  eachOnce(given.reverse(), (column, width) => out.set(column - 1, width));
   return out;
+}
+
+/** Each number the ranges cover, once, with the value of the first range that covers it. */
+function eachOnce(ranges: Array<[min: number, max: number, value: number]>, visit: (n: number, value: number) => void): void {
+  // For a number already visited, one at or before the next that is not.
+  const after = new Map<number, number>();
+  for (const [min, max, value] of ranges) {
+    for (let n = unvisited(after, min); n <= max; n = unvisited(after, n)) {
+      visit(n, value);
+      after.set(n, n + 1);
+    }
+  }
+}
+
+function unvisited(after: Map<number, number>, from: number): number {
+  let n = from;
+  for (let next = after.get(n); next !== undefined; next = after.get(n)) n = next;
+  // What was stepped over now points straight here.
+  for (let at = from; at !== n; ) {
+    const next = after.get(at)!;
+    after.set(at, n);
+    at = next;
+  }
+  return n;
 }
 
 function parseFrozen(xml: XmlNode): [number, number] {

@@ -7,7 +7,7 @@ import { unzipSync } from "../zip";
 import { filesView, sourceKind } from "../zip/office-template";
 import { MissingPartException, SheetNotFoundException } from "../exceptions";
 import { CommentsParser } from "./comments-parser";
-import { lower } from "./data-validations-parser";
+import { lower, type DefinedNames } from "./data-validations-parser";
 import { ReadLimits } from "./read-limits";
 import { RelsParser } from "./rels-parser";
 import { SharedStringsParser } from "./shared-strings-parser";
@@ -35,8 +35,16 @@ export class XlsxReader {
    */
   readFiles(files: Record<string, Uint8Array>, only: string | null = null, limits: ReadLimits | null = null): Workbook {
     limits ??= ReadLimits.from();
-    const kind = sourceKind(filesView(files));
-    const getText = (name: string): string | null => (files[name] ? decodePart(files[name]) : null);
+    const kind = sourceKind(filesView(files), limits);
+    const counted = limits;
+    /** The parts read more than once: what they hold is there again for a few bytes. */
+    const again = new Set<string>();
+    const getText = (name: string): string | null => {
+      if (!files[name]) return null;
+      const text = decodePart(files[name]);
+      if (counted.part(name, text, files[name].length)) again.add(name);
+      return text;
+    };
 
     const workbookPath = "xl/workbook.xml";
     const workbookXml = getText(workbookPath);
@@ -83,7 +91,9 @@ export class XlsxReader {
 
     // What a data validation may point at: a sheet that is being read, or a
     // name for a range on one.
-    const described = els(el(workbookDoc, "sheets"), "sheet").map((s) => at(s, "name") ?? "").filter((n) => only === null || n === only);
+    const listed = els(el(workbookDoc, "sheets"), "sheet").map((s) => at(s, "name") ?? "").filter((n) => only === null || n === only);
+    limits.sheets(listed.length);
+    const described = new Set(listed);
     const names = namesBySheet(workbookDoc);
 
     const sheets: Sheet[] = [];
@@ -111,11 +121,11 @@ export class XlsxReader {
       let comments: Record<string, CellComment> = {};
       for (const [cId, cr] of Object.entries(RelsParser.byType(sheetRels, "/comments"))) {
         const commentsXml = requirePart(RelsParser.resolve(sheetPath, cr.Target), sheetPath, cId);
-        comments = { ...comments, ...CommentsParser.parse(commentsXml) };
+        comments = Object.assign(comments, CommentsParser.parse(commentsXml));
       }
 
       let sheet = WorksheetParser.parse(worksheetXml, name, stylesIndex, comments, sharedStrings, limits, described,
-        new Map([...(names.get(null) ?? []), ...(names.get(position) ?? [])]), date1904);
+        namesOn(names, position), date1904, again.has(sheetPath));
 
       // Charts: sheet rels -> drawing -> drawing rels -> chart parts (see PHP).
       const charts: NormalizedChart[] = [];
@@ -176,6 +186,13 @@ function namesBySheet(workbook: XmlNode): Map<number | null, Map<string, string>
     if (!names.has(name)) names.set(name, xmlTrim(dn.text));
   }
   return out;
+}
+
+/** What a name means on one sheet: its own, else the workbook's. Looked up, so that nothing is copied for each sheet. */
+function namesOn(names: Map<number | null, Map<string, string>>, position: number): DefinedNames {
+  const own = names.get(position);
+  const all = names.get(null);
+  return { get: (name) => own?.get(name) ?? all?.get(name) };
 }
 
 /**

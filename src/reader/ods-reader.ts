@@ -3,6 +3,7 @@ import { filesView, sourceKind } from "../zip/office-template";
 import { Cell } from "../workbook/cell";
 import { CellAddress } from "../workbook/cell-address";
 import { CellComment } from "../workbook/cell-comment";
+import type { CellFormat } from "../workbook/cell-format";
 import { MergedRegion } from "../workbook/merged-region";
 import { Sheet } from "../workbook/sheet";
 import { Workbook } from "../workbook/workbook";
@@ -12,7 +13,7 @@ import { odsFormulaToA1 } from "./ods/ods-formula";
 import { OdsStyles } from "./ods/ods-styles";
 import { paragraphs } from "./ods/ods-text";
 import { SheetNotFoundException } from "../exceptions";
-import { ReadLimits } from "./read-limits";
+import { ReadLimits, textBytes } from "./read-limits";
 import { WorkbookSchema } from "./workbook-schema";
 import { decodePart, parseXml, type XmlNode } from "./xml";
 
@@ -24,7 +25,17 @@ const MAX_COLUMNS = 16384;
 const UNIX_EPOCH_SERIAL = 25569;
 
 
-type ColumnStyle = [first: number, last: number, style: string];
+/** Each column's default cell style, by index; a column without one is a hole. */
+type ColumnStyles = string[];
+
+/** One cell element with what is in it, and the columns it stands for. */
+interface Run {
+  column: number;
+  count: number;
+  read: ReadCell | null;
+  span: [number, number];
+  style: string;
+}
 
 interface ReadCell {
   value: CellPrimitive;
@@ -66,9 +77,14 @@ export class OdsReader {
    * table of that name; an unknown name throws SheetNotFoundException.
    */
   readFiles(files: Record<string, Uint8Array>, only: string | null = null, limits: ReadLimits | null = null): Workbook {
-    this.limits = limits ?? ReadLimits.from();
-    const kind = sourceKind(filesView(files));
-    const getText = (name: string): string | null => (files[name] ? decodePart(files[name]) : null);
+    const counted = (this.limits = limits ?? ReadLimits.from());
+    const kind = sourceKind(filesView(files), counted);
+    const getText = (name: string): string | null => {
+      if (!files[name]) return null;
+      const text = decodePart(files[name]);
+      counted.part(name, text, files[name].length);
+      return text;
+    };
 
     const content = getText("content.xml");
     if (content === null) throw new Error("[holy-sheet] missing content.xml");
@@ -86,10 +102,9 @@ export class OdsReader {
       const names = tables.map((t) => attr(t, NS.TABLE, "name") ?? "");
       if (!names.includes(only)) throw new SheetNotFoundException(only, names);
     }
-    for (const table of tables) {
-      if (only !== null && (attr(table, NS.TABLE, "name") ?? "") !== only) continue;
-      sheets.push(this.readSheet(table, styles));
-    }
+    const wanted = only === null ? tables : tables.filter((t) => (attr(t, NS.TABLE, "name") ?? "") === only);
+    counted.sheets(wanted.length);
+    for (const table of wanted) sheets.push(this.readSheet(table, styles));
 
     // A read narrowed to one table is not the workbook, so it names no active sheet.
     let active: number | null = null;
@@ -105,7 +120,7 @@ export class OdsReader {
   }
 
   private readSheet(table: XmlNode, styles: OdsStyles): Sheet {
-    const columns: ColumnStyle[] = [];
+    const columns: ColumnStyles = [];
     collectColumns(table, columns, { next: 0 });
 
     const state: SheetState = { row: 0, cells: new Map(), merges: [] };
@@ -114,7 +129,7 @@ export class OdsReader {
     return new Sheet(attr(table, NS.TABLE, "name") ?? "", state.cells, state.merges);
   }
 
-  private walkRows(container: XmlNode, styles: OdsStyles, columns: ColumnStyle[], state: SheetState): void {
+  private walkRows(container: XmlNode, styles: OdsStyles, columns: ColumnStyles, state: SheetState): void {
     for (const el of container.children) {
       if (state.row >= MAX_ROWS) return;
       if (el.ns !== NS.TABLE) continue;
@@ -127,13 +142,13 @@ export class OdsReader {
     }
   }
 
-  private readRow(row: XmlNode, styles: OdsStyles, columns: ColumnStyle[], state: SheetState): void {
+  private readRow(row: XmlNode, styles: OdsStyles, columns: ColumnStyles, state: SheetState): void {
     const repeat = Math.max(1, phpInt(attr(row, NS.TABLE, "number-rows-repeated") ?? "1"));
     const rowStyle = attr(row, NS.TABLE, "default-cell-style-name") ?? "";
 
     // One pass over the cells, reading each one that holds anything ONCE,
     // however many columns and rows it repeats across.
-    const entries: Array<[number, ReadCell | null, [number, number], string]> = [];
+    const runs: Run[] = [];
     let column = 0;
     for (const cell of row.children) {
       if (cell.ns !== NS.TABLE || (cell.name !== "table-cell" && cell.name !== "covered-table-cell")) continue;
@@ -145,60 +160,76 @@ export class OdsReader {
               Math.max(1, phpInt(attr(cell, NS.TABLE, "number-rows-spanned") ?? "1")),
             ]
           : [1, 1];
-      const read = hasContent(cell) ? readCell(cell) : null;
+      const read = readCell(cell, this.limits);
 
       const count = Math.max(1, phpInt(attr(cell, NS.TABLE, "number-columns-repeated") ?? "1"));
       if (read !== null || span[0] !== 1 || span[1] !== 1) {
         const style = attr(cell, NS.TABLE, "style-name") ?? "";
-        for (let i = 0; i < count && column + i < MAX_COLUMNS; i++) {
-          entries.push([column + i, read, span, style]);
-        }
+        runs.push({ column, count: Math.min(count, MAX_COLUMNS - column), read, span, style });
       }
 
       column += count;
       if (column >= MAX_COLUMNS) break;
     }
 
-    if (entries.length === 0) {
+    if (runs.length === 0) {
       state.row += repeat;
       return;
     }
 
     // The whole repeat block is counted before any of it is expanded: one cell
-    // repeated across a sheet is billions of cells from one element.
+    // repeated across a sheet is billions of cells from one element, and so is
+    // an empty one that spans its neighbours, as a merged region for each.
+    const rowsHere = Math.min(repeat, MAX_ROWS - state.row);
     if (this.limits !== null) {
-      const rowsHere = Math.min(repeat, MAX_ROWS - state.row);
-      let values = 0;
       let width = 0;
-      for (const [col, read] of entries) {
-        width = Math.max(width, col + 1);
-        if (read !== null) values++;
+      let values = 0;
+      let stored = 0;
+      let spans = 0;
+      let text = 0;
+      for (const { column, count, read, span } of runs) {
+        width = Math.max(width, column + count);
+        if (span[0] !== 1 || span[1] !== 1) spans += count;
+        if (read === null) continue;
+        values += count;
+        stored++;
+        const copies = count * rowsHere - 1;
+        if (copies > 0) text += copies * textBytes(read.value, read.formula, read.cached, read.comment?.text, read.comment?.author);
       }
       this.limits.sheet(state.row + rowsHere, width, values * rowsHere);
+      this.limits.oneSheet(state.cells.size + values * rowsHere);
+      this.limits.repeatedCells(values * rowsHere - stored);
+      this.limits.mergedRegions(spans * rowsHere);
+      this.limits.repeatedText(text);
     }
 
-    for (let r = 0; r < repeat && state.row < MAX_ROWS; r++) {
+    // What is the same in every row the block repeats is worked out once.
+    const entries: Array<{ letter: string; until: string | null; down: number; read: ReadCell | null; format: CellFormat | null; value: CellPrimitive }> = [];
+    for (const { column, count, read, span, style } of runs) {
+      for (let col = column; col < column + count; col++) {
+        const merged = span[0] !== 1 || span[1] !== 1;
+        const until = merged ? CellAddress.letter(Math.min(col + span[0], MAX_COLUMNS) - 1) : null;
+        let format: CellFormat | null = null;
+        let value: CellPrimitive = null;
+        if (read !== null) {
+          const styleName = style !== "" ? style : rowStyle !== "" ? rowStyle : (columns[col] ?? "Default");
+          format = styles.cellFormat(styleName, read.type, read.currency, read.dateHasTime);
+          value = read.value;
+          if (read.seconds !== null) {
+            // A date or time value always has a date or datetime format by now.
+            value = isoFromSeconds(read.seconds, format?.displayFormat !== "date" || read.seconds % 86400 !== 0);
+          }
+        }
+        entries.push({ letter: CellAddress.letter(col), until, down: span[1] - 1, read, format, value });
+      }
+    }
+
+    for (let r = 0; r < rowsHere; r++) {
       const rowNumber = state.row + 1;
-      for (const [col, read, span, style] of entries) {
-        const address = CellAddress.letter(col) + rowNumber;
-
-        if (span[0] !== 1 || span[1] !== 1) {
-          state.merges.push(
-            new MergedRegion(
-              address,
-              CellAddress.letter(Math.min(col + span[0], MAX_COLUMNS) - 1) + Math.min(rowNumber + span[1] - 1, MAX_ROWS),
-            ),
-          );
-        }
+      for (const { letter, until, down, read, format, value } of entries) {
+        const address = letter + rowNumber;
+        if (until !== null) state.merges.push(new MergedRegion(address, until + Math.min(rowNumber + down, MAX_ROWS)));
         if (read === null) continue;
-
-        const styleName = style !== "" ? style : rowStyle !== "" ? rowStyle : columnStyle(columns, col);
-        const format = styles.cellFormat(styleName, read.type, read.currency, read.dateHasTime);
-        let value = read.value;
-        if (read.seconds !== null) {
-          // A date or time value always has a date or datetime format by now.
-          value = isoFromSeconds(read.seconds, format?.displayFormat !== "date" || read.seconds % 86400 !== 0);
-        }
         state.cells.set(address, new Cell(address, value, read.formula, format, read.comment, read.cached));
       }
       state.row++;
@@ -206,13 +237,18 @@ export class OdsReader {
   }
 }
 
-/** Column default cell styles as [first index, last index, style name]. */
-function collectColumns(container: XmlNode, columns: ColumnStyle[], cursor: { next: number }): void {
+/**
+ * Column default cell styles, one for each column up to the sheet's edge, so a
+ * cell finds its own in one step however many column elements there are.
+ */
+function collectColumns(container: XmlNode, columns: ColumnStyles, cursor: { next: number }): void {
   for (const el of container.children) {
     if (el.ns === NS.TABLE && el.name === "table-column") {
       const repeat = Math.max(1, phpInt(attr(el, NS.TABLE, "number-columns-repeated") ?? "1"));
       const style = attr(el, NS.TABLE, "default-cell-style-name") ?? "";
-      if (style !== "") columns.push([cursor.next, cursor.next + repeat - 1, style]);
+      if (style !== "") {
+        for (let i = cursor.next; i < Math.min(cursor.next + repeat, MAX_COLUMNS); i++) columns[i] = style;
+      }
       cursor.next += repeat;
     } else if (
       el.ns === NS.TABLE &&
@@ -224,28 +260,17 @@ function collectColumns(container: XmlNode, columns: ColumnStyle[], cursor: { ne
   }
 }
 
-function columnStyle(columns: ColumnStyle[], column: number): string {
-  for (const [first, last, style] of columns) {
-    if (column >= first && column <= last) return style;
-  }
-  return "Default";
-}
-
 /**
- * A cell holds something when it has a value type, a formula, a comment, or
- * text. A cell with only a style is formatting over nothing, as in xlsx.
+ * Everything about a cell that does not depend on where it is, or null when it
+ * holds nothing. A cell holds something when it has a value type, a formula, a
+ * comment, or text; with only a style it is formatting over nothing, as in xlsx.
  */
-function hasContent(cell: XmlNode): boolean {
-  if (attr(cell, NS.OFFICE, "value-type") !== undefined) return true;
-  if (attr(cell, NS.TABLE, "formula") !== undefined) return true;
-  if (child(cell, NS.OFFICE, "annotation") !== undefined) return true;
-  return (paragraphs(cell) ?? "") !== "";
-}
-
-/** Everything about a cell that does not depend on where it is. */
-function readCell(cell: XmlNode): ReadCell {
+function readCell(cell: XmlNode, limits: ReadLimits | null): ReadCell | null {
   const type = attr(cell, NS.OFFICE, "value-type") ?? null;
-  const text = paragraphs(cell);
+  const formulaAttr = attr(cell, NS.TABLE, "formula");
+  const annotation = child(cell, NS.OFFICE, "annotation");
+  const text = paragraphs(cell, limits);
+  if (type === null && formulaAttr === undefined && annotation === undefined && (text ?? "") === "") return null;
 
   let value: CellPrimitive = null;
   let seconds: number | null = null;
@@ -284,7 +309,6 @@ function readCell(cell: XmlNode): ReadCell {
 
   let formula: string | null = null;
   let cached: CellPrimitive = null;
-  const formulaAttr = attr(cell, NS.TABLE, "formula");
   if (formulaAttr !== undefined) {
     const translated = odsFormulaToA1(formulaAttr);
     const literalBoolean = type === "boolean" && /^[ \t\n\r\f\v]*(TRUE|FALSE)\(\)[ \t\n\r\f\v]*$/i.test(translated);
@@ -297,11 +321,10 @@ function readCell(cell: XmlNode): ReadCell {
   }
 
   let comment: CellComment | null = null;
-  const annotation = child(cell, NS.OFFICE, "annotation");
   if (annotation) {
     const creator = child(annotation, NS.DC, "creator");
     const author = creator ? phpTrim(creator.text) : "";
-    comment = new CellComment(paragraphs(annotation) ?? "", author === "" ? null : author);
+    comment = new CellComment(paragraphs(annotation, limits) ?? "", author === "" ? null : author);
   }
 
   const currency = attr(cell, NS.OFFICE, "currency");

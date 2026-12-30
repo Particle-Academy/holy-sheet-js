@@ -1,12 +1,15 @@
 import { ReadLimitExceeded } from "../exceptions";
-import { DEFAULT_READ_LIMITS, readAddress } from "./read-limits";
+import { MOST_CELLS, readAddress } from "./read-limits";
 
 export interface RowsOptions {
   /** `"computed"` (default): a formula gives its cached computedValue. `"formula"`: the formula, with its leading `=`. */
   formulas?: "computed" | "formula";
-  /** The most positions the view may hold, padding included. Default: the `maxCells` read limit. */
+  /** The most positions the view may hold, padding included. Default: 20,000,000. */
   maxCells?: number;
 }
+
+/** The most rows a sheet has in any spreadsheet program. */
+const SHEET_ROWS = 1048576;
 
 type Any = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 
@@ -27,12 +30,11 @@ export function rowsView(sheet: Record<string, unknown>, options: RowsOptions = 
   if (mode !== "computed" && mode !== "formula") {
     throw new Error('[holy-sheet] rows option formulas must be "computed" or "formula"');
   }
-  const maxCells = options.maxCells ?? DEFAULT_READ_LIMITS.maxCells;
+  const maxCells = options.maxCells ?? MOST_CELLS;
   if (!Number.isSafeInteger(maxCells) || maxCells < 1) {
     throw new Error("[holy-sheet] rows option maxCells must be a positive integer");
   }
 
-  const covered = coveredRegions(sheet["mergedRegions"]);
   const values = new Map<number, Map<number, unknown>>();
   const cells = sheet["cells"];
   if (cells !== null && typeof cells === "object" && !Array.isArray(cells)) {
@@ -40,7 +42,7 @@ export function rowsView(sheet: Record<string, unknown>, options: RowsOptions = 
       const at = readAddress(address);
       if (at === null) continue;
       const [col, row] = at;
-      if (row < 1 || isCovered(covered, col, row)) continue;
+      if (row < 1) continue;
       const value = cellValue(cell, mode);
       if (value === null || value === undefined) continue;
       let byCol = values.get(row);
@@ -48,14 +50,17 @@ export function rowsView(sheet: Record<string, unknown>, options: RowsOptions = 
       byCol.set(col, value);
     }
   }
+  dropCovered(values, mergedAreas(sheet["mergedRegions"]));
   if (values.size === 0) return [];
 
   let size = 0;
   for (const byCol of values.values()) size += maxKey(byCol) + 1;
+  const last = maxKey(values);
+  // A blank row costs little and counts for nothing, up to where sheets end.
+  if (last > SHEET_ROWS) size = Math.max(size, last);
   if (size > maxCells) throw new ReadLimitExceeded("maxCells", maxCells, size, "the rows view would hold");
 
   const out: unknown[][] = [];
-  const last = maxKey(values);
   for (let r = 1; r <= last; r++) {
     const byCol = values.get(r);
     if (!byCol) {
@@ -84,8 +89,11 @@ function cellValue(cell: unknown, mode: "computed" | "formula"): unknown {
   return c.value ?? null;
 }
 
-function coveredRegions(regions: unknown): Array<[number, number, number, number]> {
-  const out: Array<[number, number, number, number]> = [];
+/** `[left, top, right, bottom]` of a merged region. */
+type Area = [left: number, top: number, right: number, bottom: number];
+
+function mergedAreas(regions: unknown): Area[] {
+  const out: Area[] = [];
   for (const m of Array.isArray(regions) ? regions : []) {
     const a = m && typeof m.start === "string" ? readAddress(m.start) : null;
     const b = m && typeof m.end === "string" ? readAddress(m.end) : null;
@@ -94,11 +102,59 @@ function coveredRegions(regions: unknown): Array<[number, number, number, number
   return out;
 }
 
-function isCovered(covered: Array<[number, number, number, number]>, col: number, row: number): boolean {
-  for (const [c1, r1, c2, r2] of covered) {
-    if (col >= c1 && col <= c2 && row >= r1 && row <= r2 && (col !== c1 || row !== r1)) return true;
+/**
+ * Take out every value that lies in a merged region other than at its top-left
+ * cell. One pass down the rows that have values, keeping how many regions lie
+ * over each column (a Fenwick tree over the columns where one starts or ends):
+ * asking every region about every cell took cells x regions steps.
+ */
+function dropCovered(values: Map<number, Map<number, unknown>>, areas: Area[]): void {
+  if (areas.length === 0) return;
+  const starts = new Map<string, number>();
+  const edges = new Set<number>();
+  for (const [left, top, right] of areas) {
+    const at = `${left},${top}`;
+    starts.set(at, (starts.get(at) ?? 0) + 1);
+    edges.add(left).add(right + 1);
   }
-  return false;
+  const columns = [...edges].sort((a, b) => a - b);
+  const position = new Map(columns.map((column, i) => [column, i + 1]));
+  const tree = new Array<number>(columns.length + 1).fill(0);
+  const add = (column: number, by: number): void => {
+    for (let i = position.get(column)!; i < tree.length; i += i & -i) tree[i]! += by;
+  };
+  const over = (column: number): number => {
+    let low = 0;
+    let high = columns.length;
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      if (columns[middle]! <= column) low = middle + 1;
+      else high = middle;
+    }
+    let count = 0;
+    for (let i = low; i > 0; i -= i & -i) count += tree[i]!;
+    return count;
+  };
+
+  const opening = [...areas].sort((a, b) => a[1] - b[1]);
+  const closing = [...areas].sort((a, b) => a[3] - b[3]);
+  let opened = 0;
+  let closed = 0;
+  for (const row of [...values.keys()].sort((a, b) => a - b)) {
+    for (; opened < opening.length && opening[opened]![1] <= row; opened++) {
+      add(opening[opened]![0], 1);
+      add(opening[opened]![2] + 1, -1);
+    }
+    for (; closed < closing.length && closing[closed]![3] < row; closed++) {
+      add(closing[closed]![0], -1);
+      add(closing[closed]![2] + 1, 1);
+    }
+    const byCol = values.get(row)!;
+    for (const column of [...byCol.keys()]) {
+      if (over(column) > (starts.get(`${column},${row}`) ?? 0)) byCol.delete(column);
+    }
+    if (byCol.size === 0) values.delete(row);
+  }
 }
 
 /** The largest key, without spreading a million keys into one call. */

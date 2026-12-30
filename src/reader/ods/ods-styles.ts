@@ -26,6 +26,25 @@ const COUNTRY_LOCALES: ReadonlyMap<string, string> = new Map([
   ["DK", "406"], ["NO", "414"], ["IS", "40F"],
 ]);
 
+/**
+ * What a style says for itself, or by inheritance: `undefined` where neither it
+ * nor an ancestor says anything, which is not the same as a null they do say.
+ */
+interface Said {
+  weight?: string;
+  slant?: string;
+  size?: string;
+  align?: string;
+  alignSource?: string;
+  background?: string;
+  color?: string | null;
+  top?: string | null;
+  right?: string | null;
+  bottom?: string | null;
+  left?: string | null;
+  dataStyle?: string;
+}
+
 interface Resolved {
   bold: boolean;
   italic: boolean;
@@ -54,6 +73,9 @@ export class OdsStyles {
   private defaultStyle: XmlNode | null = null;
   private readonly dataStyles = new Map<string, XmlNode>();
   private readonly resolved = new Map<string, Resolved>();
+  private readonly said = new Map<string, Said>();
+  private readonly dataFormats = new Map<string, DataFormat | null>();
+  private readonly formats = new Map<string, CellFormat | null>();
   private readonly defaultFontSize: number | null;
 
   constructor(content: XmlNode | null, styles: XmlNode | null) {
@@ -74,6 +96,16 @@ export class OdsStyles {
    * @param dateHasTime whether an office:date-value carries a time of day
    */
   cellFormat(styleName: string, valueType: string | null, currency: string | null, dateHasTime: boolean): CellFormat | null {
+    const key = JSON.stringify([styleName, valueType, valueType === "currency" ? currency : null, dateHasTime]);
+    let format = this.formats.get(key);
+    if (format === undefined) {
+      format = this.buildFormat(styleName, valueType, currency, dateHasTime);
+      this.formats.set(key, format);
+    }
+    return format;
+  }
+
+  private buildFormat(styleName: string, valueType: string | null, currency: string | null, dateHasTime: boolean): CellFormat | null {
     const p = this.properties(styleName);
     let data: DataFormat | null = p.data;
     const display = data?.displayFormat ?? null;
@@ -141,53 +173,67 @@ export class OdsStyles {
     }
   }
 
-  /** The style and its ancestors, nearest first, ending with the default style. */
-  private chain(name: string): XmlNode[] {
-    const chain: XmlNode[] = [];
-    const seen = new Set<string>();
-    // The cell's own style is normally automatic; a parent is always common.
-    let el = this.automatic.get(name) ?? this.common.get(name);
-    while (el !== undefined && !seen.has(name)) {
-      seen.add(name);
-      chain.push(el);
-      name = attr(el, NS.STYLE, "parent-style-name") ?? "";
-      el = name === "" ? undefined : this.common.get(name) ?? this.automatic.get(name);
+  /** What the style a cell names says with all it inherits. It is normally automatic; a parent is always common. */
+  private sayings(name: string): Said {
+    const el = this.automatic.get(name);
+    if (el === undefined || !this.common.has(name)) return this.inherited(name);
+    return { ...this.inherited(parentOf(el)), ...own(el) };
+  }
+
+  /**
+   * What a parent style says with all it inherits itself: each value from the
+   * nearest style that sets it, ending with the default style. Every style is
+   * worked out once, from its parent's answer. Walking each cell's ancestors to
+   * the end instead took time that grew with the square of a chain of styles.
+   */
+  private inherited(name: string): Said {
+    // The ancestors no answer is known for yet, nearest first.
+    const chain: Array<[name: string, el: XmlNode]> = [];
+    const place = new Map<string, number>();
+    let said = this.said.get(name);
+    while (said === undefined) {
+      const loop = place.get(name);
+      if (loop !== undefined) {
+        // Styles that are each other's ancestors: each has what the others say
+        // from where it stands, so the loop is gone through twice.
+        chain.push(...chain.slice(loop));
+        break;
+      }
+      const el = this.common.get(name) ?? this.automatic.get(name);
+      if (el === undefined) break;
+      place.set(name, chain.length);
+      chain.push([name, el]);
+      name = parentOf(el);
+      said = this.said.get(name);
     }
-    if (this.defaultStyle) chain.push(this.defaultStyle);
-    return chain;
+    said ??= this.defaultStyle ? own(this.defaultStyle) : {};
+    for (const [style, el] of chain.reverse()) {
+      said = { ...said, ...own(el) };
+      this.said.set(style, said);
+    }
+    return said;
   }
 
   private properties(name: string): Resolved {
     const cached = this.resolved.get(name);
     if (cached) return cached;
 
-    const chain = this.chain(name);
-    const weight = first(chain, "text-properties", NS.FO, "font-weight");
-    const style = first(chain, "text-properties", NS.FO, "font-style");
-    const size = first(chain, "text-properties", NS.FO, "font-size");
+    const said = this.sayings(name);
+    const { weight, slant, size } = said;
 
-    let dataStyle: string | null = null;
-    for (const el of chain) {
-      const candidate = attr(el, NS.STYLE, "data-style-name") ?? "";
-      if (candidate !== "") {
-        dataStyle = candidate;
-        break;
-      }
-    }
-
-    const sizeMatch = size !== null ? /^([0-9]*\.?[0-9]+)pt$/.exec(size) : null;
+    const sizeMatch = size !== undefined ? /^([0-9]*\.?[0-9]+)pt$/.exec(size) : null;
     const resolved: Resolved = {
-      bold: weight !== null && (weight === "bold" || (phpIsNumeric(weight) && phpInt(weight) >= 600)),
-      italic: style === "italic" || style === "oblique",
-      textAlign: textAlign(chain),
-      color: color(chain),
-      backgroundColor: background(chain),
+      bold: weight !== undefined && (weight === "bold" || (phpIsNumeric(weight) && phpInt(weight) >= 600)),
+      italic: slant === "italic" || slant === "oblique",
+      textAlign: textAlign(said),
+      color: said.color ?? null,
+      backgroundColor: said.background === undefined || said.background === "transparent" ? null : hex(said.background),
       fontSize: sizeMatch ? Math.trunc(parseFloat(sizeMatch[1]!)) : null,
-      borderTop: border(chain, "top"),
-      borderRight: border(chain, "right"),
-      borderBottom: border(chain, "bottom"),
-      borderLeft: border(chain, "left"),
-      data: this.dataFormat(dataStyle, 0),
+      borderTop: said.top ?? null,
+      borderRight: said.right ?? null,
+      borderBottom: said.bottom ?? null,
+      borderLeft: said.left ?? null,
+      data: this.dataFormat(said.dataStyle ?? null, 0),
     };
     this.resolved.set(name, resolved);
     return resolved;
@@ -196,6 +242,18 @@ export class OdsStyles {
   /** A data style -> displayFormat, decimals, currency. */
   private dataFormat(name: string | null, depth: number): DataFormat | null {
     if (name === null || depth > 4) return null;
+    // Once for each style and depth: styles whose maps name each other would
+    // otherwise be read again for every way through them.
+    const key = `${depth} ${name}`;
+    let format = this.dataFormats.get(key);
+    if (format === undefined) {
+      format = this.readDataFormat(name, depth);
+      this.dataFormats.set(key, format);
+    }
+    return format;
+  }
+
+  private readDataFormat(name: string, depth: number): DataFormat | null {
     const el = this.dataStyles.get(name);
     if (!el) return null;
 
@@ -367,55 +425,54 @@ function exactly(el: XmlNode, fallback: DataFormat): DataFormat {
   return NumFmtParser.parse(code) ?? { formatCode: code, decimals: fallback.decimals };
 }
 
-/** The nearest value of one property attribute. */
-function first(chain: XmlNode[], properties: string, ns: string, name: string): string | null {
-  for (const el of chain) {
-    const props = child(el, NS.STYLE, properties);
-    const value = attr(props, ns, name);
-    if (value !== undefined) return phpTrim(value);
+function parentOf(style: XmlNode): string {
+  return attr(style, NS.STYLE, "parent-style-name") ?? "";
+}
+
+/** What one style element says itself. A key is only there when it says something. */
+function own(el: XmlNode): Said {
+  const out: Said = {};
+  const dataStyle = attr(el, NS.STYLE, "data-style-name") ?? "";
+  if (dataStyle !== "") out.dataStyle = dataStyle;
+
+  const text = child(el, NS.STYLE, "text-properties");
+  const cell = child(el, NS.STYLE, "table-cell-properties");
+  const set = (key: "weight" | "slant" | "size" | "align" | "alignSource" | "background", value: string | undefined): void => {
+    if (value !== undefined) out[key] = phpTrim(value);
+  };
+  set("weight", attr(text, NS.FO, "font-weight"));
+  set("slant", attr(text, NS.FO, "font-style"));
+  set("size", attr(text, NS.FO, "font-size"));
+  set("align", attr(child(el, NS.STYLE, "paragraph-properties"), NS.FO, "text-align"));
+  set("alignSource", attr(cell, NS.STYLE, "text-align-source"));
+  set("background", attr(cell, NS.FO, "background-color"));
+
+  // "Automatic" colour: whatever the viewer's window text is. No fixed colour.
+  const color = attr(text, NS.FO, "color");
+  if (attr(text, NS.STYLE, "use-window-font-color") === "true") out.color = null;
+  else if (color !== undefined) out.color = hex(color);
+
+  for (const side of ["top", "right", "bottom", "left"] as const) {
+    const raw = attr(cell, NS.FO, `border-${side}`) ?? attr(cell, NS.FO, "border");
+    if (raw !== undefined) out[side] = border(raw);
   }
-  return null;
+  return out;
 }
 
-function color(chain: XmlNode[]): string | null {
-  for (const el of chain) {
-    const props = child(el, NS.STYLE, "text-properties");
-    if (!props) continue;
-    // "Automatic" colour: whatever the viewer's window text is. No fixed colour.
-    if (attr(props, NS.STYLE, "use-window-font-color") === "true") return null;
-    const value = attr(props, NS.FO, "color");
-    if (value !== undefined) return hex(value);
-  }
-  return null;
+function border(raw: string): string | null {
+  const value = asciiLower(phpTrim(raw));
+  if (value === "" || /\b(none|hidden)\b/.test(value)) return null;
+  const m = /#([0-9a-f]{6})\b/.exec(value);
+  return m ? "#" + m[1]!.toUpperCase() : "#000000";
 }
 
-function background(chain: XmlNode[]): string | null {
-  const value = first(chain, "table-cell-properties", NS.FO, "background-color");
-  return value === null || value === "transparent" ? null : hex(value);
-}
-
-function border(chain: XmlNode[], side: string): string | null {
-  for (const el of chain) {
-    const props = child(el, NS.STYLE, "table-cell-properties");
-    if (!props) continue;
-    const raw = attr(props, NS.FO, `border-${side}`) ?? attr(props, NS.FO, "border");
-    if (raw === undefined) continue;
-
-    const value = asciiLower(phpTrim(raw));
-    if (value === "" || /\b(none|hidden)\b/.test(value)) return null;
-    const m = /#([0-9a-f]{6})\b/.exec(value);
-    return m ? "#" + m[1]!.toUpperCase() : "#000000";
-  }
-  return null;
-}
-
-function textAlign(chain: XmlNode[]): string | null {
+function textAlign(said: Said): string | null {
   // text-align-source="value-type" means "align by what the value is": the
   // stored fo:text-align is not in effect.
-  if (first(chain, "table-cell-properties", NS.STYLE, "text-align-source") === "value-type") return null;
+  if (said.alignSource === "value-type") return null;
 
-  const align = first(chain, "paragraph-properties", NS.FO, "text-align");
-  if (align === null || align === "") return null;
+  const { align } = said;
+  if (align === undefined || align === "") return null;
   if (align === "start") return "left";
   if (align === "end") return "right";
   return align;

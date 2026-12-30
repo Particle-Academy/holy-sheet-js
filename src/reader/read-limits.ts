@@ -1,8 +1,8 @@
 import { ArchiveRefused, ReadLimitExceeded, type ReadLimitName } from "../exceptions";
-import { phpTrim } from "../util";
+import { phpTrim, utf8Length } from "../util";
 import { CellAddress } from "../workbook/cell-address";
 import { DEFAULT_ARCHIVE_LIMITS, resolveArchiveLimits, type ArchiveLimits } from "../zip/source-archive";
-import { scanXml } from "./xml";
+import { countXml, scanXml } from "./xml";
 
 /** Positive integers keyed by limit name; any subset overrides the defaults. */
 export interface ReadLimitOptions {
@@ -11,24 +11,52 @@ export interface ReadLimitOptions {
   maxCells?: number;
   maxSharedStrings?: number;
   maxDataValidations?: number;
+  /** Cells a file repeats instead of storing: `.ods` repeat counts, and a sheet part used by a second sheet. */
+  maxRepeatedCells?: number;
+  /** Bytes of text cells share or repeat, for every cell that has it: shared strings, repeated cells, runs of spaces. */
+  maxRepeatedTextBytes?: number;
+  maxMergedRegions?: number;
+  /** `<col>` elements of one sheet. */
+  maxColumnDefinitions?: number;
+  maxSheets?: number;
+  /** XML elements of one part, whether the read uses them or not. */
+  maxElements?: number;
+  /** Attributes of one XML element. */
+  maxAttributes?: number;
 }
 
 /** What `read()` / `describe()` take as `limits`: the read limits and the archive limits. */
 export type AllReadLimits = ReadLimitOptions & ArchiveLimits;
 
 /**
- * The defaults. `maxRows` / `maxColumns` are Excel's own sheet limits;
- * `maxCells` admits the measured 300,000 x 50 workbook (15,000,050 cells) with
- * a third to spare; `maxSharedStrings` matches it. Mirrors PHP
- * `ReadLimits::DEFAULTS`, and the reasons are in the 2.13.0 CHANGELOG entry.
+ * The defaults, at the default archive limits. Mirrors PHP
+ * `ReadLimits::DEFAULTS`, where the reason for each is. Four of them grow with
+ * an archive limit the app raised, so raising the byte limits for a large
+ * workbook is still enough to read it: see `ReadLimits.from`.
  */
 export const DEFAULT_READ_LIMITS: Readonly<Required<ReadLimitOptions>> = Object.freeze({
   maxRows: 1048576,
   maxColumns: 16384,
-  maxCells: 20000000,
+  maxCells: 5368709,
   maxSharedStrings: 20000000,
   maxDataValidations: 100000,
+  maxRepeatedCells: 250000,
+  maxRepeatedTextBytes: 268435456,
+  maxMergedRegions: 100000,
+  maxColumnDefinitions: 16384,
+  maxSheets: 10000,
+  maxElements: 8388608,
+  maxAttributes: 256,
 });
+
+/** The most `maxCells` grows to by itself. An app can still set more. */
+export const MOST_CELLS = 20000000;
+
+/** V8 holds this many entries in one Map, and a sheet's cells are one. No limit raises it. */
+const MAX_SHEET_CELLS = 16777216;
+
+/** What a part used again counts for at least, so that tiny ones are bounded too. */
+const LEAST_REUSED_BYTES = 4096;
 
 /**
  * How big a spreadsheet a read will expand, beyond the archive guard's byte
@@ -42,6 +70,11 @@ export const DEFAULT_READ_LIMITS: Readonly<Required<ReadLimitOptions>> = Object.
 export class ReadLimits {
   private cells = 0;
   private validations = 0;
+  private repeatedCellCount = 0;
+  private textBytes = 0;
+  private merges = 0;
+  private reusedBytes = 0;
+  private readonly partsRead = new Set<string>();
   private readonly letterCache = new Map<string, number>();
 
   private constructor(
@@ -51,11 +84,18 @@ export class ReadLimits {
   ) {}
 
   /**
-   * Any of the ten limits, by name (since 2.14.0 the archive limits too).
+   * Any limit, by name (since 2.14.0 the archive limits too).
    * A read limit that is not a positive integer, or a name that is no limit,
    * is `ArchiveRefused("read_limits")`; a bad archive limit is
    * `ArchiveRefused("archive_limits")`. The message names the setting. Every
    * key is checked before anything is opened. Mirrors PHP `ReadLimits::from`.
+   *
+   * A limit that is not given has its default, and four defaults are at least a
+   * share of an archive limit: `maxCells` one for 50 bytes of `maxExpandedBytes`
+   * (to 20,000,000), `maxRepeatedTextBytes` all of it, `maxElements` one for 8
+   * bytes of `maxPartBytes`. No ordinary file is that dense, so these stop a
+   * crafted one without asking an app that raised the byte limits for more.
+   * `maxColumnDefinitions` is at least `maxColumns`.
    */
   static from(options: unknown = {}): ReadLimits {
     if (options === null || typeof options !== "object" || Array.isArray(options)) throw new ArchiveRefused("read_limits");
@@ -70,7 +110,16 @@ export class ReadLimits {
       if (!known || !Number.isSafeInteger(value) || (value as number) < 1) throw ArchiveRefused.badSetting("read_limits", key, known);
       read[key] = value;
     }
-    return new ReadLimits({ ...DEFAULT_READ_LIMITS, ...(read as ReadLimitOptions) }, resolveArchiveLimits(archive));
+    const bytes = resolveArchiveLimits(archive);
+    const limits = { ...DEFAULT_READ_LIMITS, ...(read as ReadLimitOptions) };
+    const atLeast = (key: ReadLimitName, value: number): void => {
+      if (read[key] === undefined) limits[key] = Math.max(limits[key], value);
+    };
+    atLeast("maxCells", Math.min(MOST_CELLS, Math.floor(bytes.maxExpandedBytes / 50)));
+    atLeast("maxRepeatedTextBytes", bytes.maxExpandedBytes);
+    atLeast("maxElements", Math.floor(bytes.maxPartBytes / 8));
+    atLeast("maxColumnDefinitions", limits.maxColumns);
+    return new ReadLimits(limits, bytes);
   }
 
   max(limit: ReadLimitName): number {
@@ -85,6 +134,67 @@ export class ReadLimits {
   dataValidations(ranges: number): void {
     this.validations += ranges;
     check("maxDataValidations", this.limits.maxDataValidations, this.validations);
+  }
+
+  /** The sheets a read is about to build. */
+  sheets(count: number): void {
+    check("maxSheets", this.limits.maxSheets, count);
+  }
+
+  /** Merged regions about to be built. */
+  mergedRegions(count: number): void {
+    this.merges += count;
+    check("maxMergedRegions", this.limits.maxMergedRegions, this.merges);
+  }
+
+  /** Cells about to be built that the file does not store one by one; `sheet()` counts them too. */
+  repeatedCells(count: number): void {
+    this.repeatedCellCount += count;
+    check("maxRepeatedCells", this.limits.maxRepeatedCells, this.repeatedCellCount);
+  }
+
+  /** Bytes of text (UTF-8) one more use of a shared or repeated text comes to, before it is made. */
+  repeatedText(bytes: number): void {
+    this.textBytes += bytes;
+    check("maxRepeatedTextBytes", this.limits.maxRepeatedTextBytes, this.textBytes);
+  }
+
+  /**
+   * One part of the package, BEFORE it is parsed. Refuses more elements, or more
+   * attributes on one element, than the limits allow: every element of a part
+   * becomes a node, used or not. A part read a second time (many sheets may name
+   * one part) costs its bytes again, and those count against `maxExpandedBytes`
+   * as the first reading's did. True when it was read before.
+   */
+  part(name: string, src: string, bytes: number): boolean {
+    const again = this.partsRead.has(name);
+    if (again) {
+      this.reusedBytes += Math.max(bytes, LEAST_REUSED_BYTES);
+      if (this.reusedBytes > this.archive.maxExpandedBytes) {
+        throw ArchiveRefused.overLimit("maxExpandedBytes", this.archive.maxExpandedBytes, this.reusedBytes);
+      }
+      return true;
+    }
+    this.partsRead.add(name);
+    this.elements(src);
+    return false;
+  }
+
+  /** The elements of one part and the attributes of each, against the limits, before it is parsed. */
+  elements(src: string): void {
+    countXml(
+      src,
+      this.limits.maxAttributes,
+      (count) => {
+        if (count > this.limits.maxElements) check("maxElements", this.limits.maxElements, count);
+      },
+      (count) => check("maxAttributes", this.limits.maxAttributes, count),
+    );
+  }
+
+  /** The cells of one sheet, against what this runtime can hold at any limit. */
+  oneSheet(cells: number): void {
+    check("maxCells", MAX_SHEET_CELLS, cells);
   }
 
   /** One sheet's extent and cell count, checked in order: rows, columns, cells. */
@@ -106,24 +216,31 @@ export class ReadLimits {
    * the workbook passes `maxCells` (the message says "at least"). Mirrors PHP
    * `ReadLimits::worksheetPart`.
    */
-  worksheetPart(src: string): void {
+  worksheetPart(src: string, again = false): void {
     let rows = 0;
     let columns = 0;
     let cells = 0;
     let seenCols = false;
     let seenSheetData = false;
-    let inside: "cols" | "sheetData" | null = null;
+    let seenMerges = false;
+    let definitions = 0;
+    let merges = 0;
+    let inside: "cols" | "sheetData" | "mergeCells" | null = null;
     let inRow = false;
     scanXml(src, 3, (depth, name, attrs) => {
       if (depth === 1) {
         inside = null;
         if (name === "cols" && !seenCols) [inside, seenCols] = ["cols", true];
         else if (name === "sheetData" && !seenSheetData) [inside, seenSheetData] = ["sheetData", true];
+        else if (name === "mergeCells" && !seenMerges) [inside, seenMerges] = ["mergeCells", true];
         return;
       }
       if (depth === 2) {
         inRow = false;
-        if (inside === "cols" && name === "col") columns = Math.max(columns, attrNumber(attrs["max"]));
+        if (inside === "cols" && name === "col") {
+          definitions++;
+          columns = Math.max(columns, attrNumber(attrs["max"]));
+        } else if (inside === "mergeCells" && name === "mergeCell") merges++;
         else if (inside === "sheetData" && name === "row") {
           rows = Math.max(rows, attrNumber(attrs["r"]));
           inRow = true;
@@ -137,6 +254,10 @@ export class ReadLimits {
       [columns, rows] = this.cellExtent(attrs["r"] ?? "", columns, rows);
     });
     this.sheet(rows, columns, cells);
+    this.oneSheet(cells);
+    if (again) this.repeatedCells(cells);
+    check("maxColumnDefinitions", this.limits.maxColumnDefinitions, definitions);
+    this.mergedRegions(merges);
   }
 
   /** Count a shared-strings part's `si` entries BEFORE it is parsed. Mirrors PHP `ReadLimits::sharedStringsPart`. */
@@ -163,6 +284,13 @@ export class ReadLimits {
     const at = readAddress(r);
     return at === null ? [columns, rows] : [Math.max(columns, at[0] + 1), Math.max(rows, at[1])];
   }
+}
+
+/** The bytes of text in one cell, as `repeatedText` counts them. */
+export function textBytes(...texts: unknown[]): number {
+  let bytes = 0;
+  for (const text of texts) if (typeof text === "string") bytes += utf8Length(text);
+  return bytes;
 }
 
 function check(limit: ReadLimitName, max: number, actual: number): void {

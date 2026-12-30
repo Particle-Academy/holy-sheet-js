@@ -2,7 +2,7 @@ import { isNumericString } from "../util";
 import type { BuilderOptions, ColumnSchema } from "./types";
 
 /** Type inference for tabular data → column types. Mirrors PHP `Schema\Inference`. */
-const SAMPLE_SIZE = 50;
+export const SAMPLE_SIZE = 50;
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 const ISO_DATETIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?(\.\d+)?(Z|[+-]\d{2}:?\d{2})?$/;
 const HEADER_INTEGER = /(^|[\s_])(count|qty|quantity|num|number|id|n)([\s_]|$)/i;

@@ -140,6 +140,14 @@ data validations parser drops the rest and must never approximate one. Rules are
 `maxDataValidations` before one is built. The cases are holy-sheet's
 `tests/fixtures/data-validations/cases.json`, run by all three engines.
 
+**What a file can multiply is counted before it is built, and in steps that grow
+with the file.** A repeat count, a span, a shared string, a part two sheets name:
+each is a few bytes that ask for any amount of work. A new one of these needs a
+count in the read limits (same name, default and words in all three engines) and a
+case in holy-sheet's `tests/fixtures/read-options/cases.json`. A limit does not
+excuse a loop over all of one thing for each of another: the `seconds` cases there
+are the ones that were slow.
+
 **The active sheet and the `formulas` option follow PHP (CC-fancy-0050).**
 `read()` puts `activeSheet: {index, name}` right after `sheets`;
 `tests/active-sheet.test.ts` runs the PHP repo's shared

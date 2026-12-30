@@ -1,4 +1,4 @@
-import { Inference } from "../schema/inference";
+import { Inference, SAMPLE_SIZE } from "../schema/inference";
 import type { BuilderOptions, ColumnSchema, HolySheetSchema, SheetSchema } from "../schema/types";
 
 type Any = any;
@@ -27,10 +27,17 @@ export const ArrayBuilder = {
 };
 
 function inferColumns(rows: Any[][], headers: string[], options: BuilderOptions): ColumnSchema[] {
-  return headers.map((headerName, i) => {
-    const columnValues = rows.map((row) => row[i] ?? null);
-    return Inference.detect(columnValues, String(headerName), options);
-  });
+  // One pass over the cells there are. Walking every row again for each column
+  // took columns x rows steps, which a few megabytes of commas and line breaks
+  // make a hundred thousand million of.
+  const samples: Any[][] = headers.map(() => []);
+  for (const row of rows) {
+    for (let i = 0; i < row.length && i < samples.length; i++) {
+      const value = row[i] ?? null;
+      if (value !== null && samples[i]!.length < SAMPLE_SIZE) samples[i]!.push(value);
+    }
+  }
+  return headers.map((headerName, i) => Inference.detect(samples[i]!, String(headerName), options));
 }
 
 function wrap(

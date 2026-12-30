@@ -26,11 +26,16 @@ const NUMBER = /^[+-]?(?:[0-9]{1,310}(?:\.[0-9]{0,40})?|\.[0-9]{1,40})(?:E[+-]?[
 /** ASCII lower case, as PHP's strtolower. */
 export const lower = (s: string): string => s.replace(/[A-Z]/g, (c) => c.toLowerCase());
 
+/** What a name stands for on one sheet. */
+export interface DefinedNames {
+  get(name: string): string | undefined;
+}
+
 export function parseDataValidations(
   worksheet: XmlNode,
   ownSheet: string,
-  sheetNames: string[],
-  definedNames: ReadonlyMap<string, string>,
+  sheetNames: string[] | ReadonlySet<string>,
+  definedNames: DefinedNames,
   date1904: boolean,
   limits: ReadLimits | null,
 ): NormalizedValidation[] {
@@ -39,6 +44,7 @@ export function parseDataValidations(
     ...els(el(worksheet, "extLst"), "ext").flatMap((ext) => els(el(ext, "dataValidations"), "dataValidation")),
   ];
 
+  const known = sheetNames instanceof Set ? (sheetNames as ReadonlySet<string>) : new Set(sheetNames);
   const out: NormalizedValidation[] = [];
   for (const node of elements) {
     const cells = at(node, "sqref") ?? el(node, "sqref")?.text ?? "";
@@ -55,7 +61,7 @@ export function parseDataValidations(
     const rule = ruleOf(node, count === 1 ? ranges[0]! : null, ownSheet, definedNames, date1904);
     if (rule === null) continue;
     const said = DataValidations.toSchema({ sqref: ranges[0]!, ...rule }, ownSheet);
-    if (DataValidations.problems(said, ownSheet, sheetNames, false, 0).length > 0) continue;
+    if (DataValidations.problems(said, ownSheet, known, false, 0).length > 0) continue;
     for (const sqref of ranges) out.push({ sqref, ...rule });
   }
   return out;
@@ -66,7 +72,7 @@ function ruleOf(
   node: XmlNode,
   only: string | null,
   ownSheet: string,
-  definedNames: ReadonlyMap<string, string>,
+  definedNames: DefinedNames,
   date1904: boolean,
 ): Omit<NormalizedValidation, "sqref"> | null {
   const type = at(node, "type") ?? "";
@@ -117,7 +123,7 @@ function ruleOf(
 }
 
 /** A list's choices as the writer's own formula: the quoted choices, or an absolute range. Null for anything computed. */
-function listFormula(formula: string, only: string | null, ownSheet: string, definedNames: ReadonlyMap<string, string>): string | null {
+function listFormula(formula: string, only: string | null, ownSheet: string, definedNames: DefinedNames): string | null {
   if (formula.length >= 2 && formula.startsWith('"') && formula.endsWith('"')) {
     const inside = formula.slice(1, -1);
     // A quote that is not doubled ends the text: this is an expression.

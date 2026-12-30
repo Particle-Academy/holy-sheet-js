@@ -30,6 +30,19 @@ export const StylesParser = {
     const fills = parseFills(xml);
     const borders = parseBorders(xml);
 
+    // Each code is read once, however many formats use it: a code can be as long
+    // as the file, and a million formats can name the same one.
+    const codes = new Map<number, { code: string | undefined; parsed: NumFmtParsed | null; foreign: boolean }>();
+    const codeOf = (id: number): { code: string | undefined; parsed: NumFmtParsed | null; foreign: boolean } => {
+      let known = codes.get(id);
+      if (known === undefined) {
+        const code = numFmts[id] ?? NumFmtParser.builtin(id);
+        known = { code, parsed: code !== undefined ? NumFmtParser.parse(code) : null, foreign: code !== undefined && isForeignCode(code) };
+        codes.set(id, known);
+      }
+      return known;
+    };
+
     const xfs: (CellFormat | null)[] = [];
     for (const xf of els(el(xml, "cellXfs"), "xf")) {
       const fontId = xf.attrs["fontId"] !== undefined ? parseInt(xf.attrs["fontId"], 10) : 0;
@@ -43,17 +56,16 @@ export const StylesParser = {
       const font = fonts[fontId] ?? null;
       const fill = fills[fillId] ?? null;
       const border = borders[borderId] ?? null;
-      const customCode = numFmts[numFmtId] ?? NumFmtParser.builtin(numFmtId);
-      const numFmtParsed = customCode !== undefined ? NumFmtParser.parse(customCode) : null;
+      const { code: customCode, parsed: numFmtParsed, foreign: isForeign } = codeOf(numFmtId);
       // A code no displayFormat describes is kept verbatim, so it is reported
       // (and written back) rather than silently lost.
-      let foreign = numFmtParsed === null && customCode !== undefined && isForeignCode(customCode) ? customCode : null;
+      let foreign = numFmtParsed === null && isForeign ? customCode! : null;
       // A date keeps the layout it has in the file.
       const date = numFmtParsed?.displayFormat;
       let builtinFormat: number | null = null;
       if (date === "date" || date === "datetime") {
         if (numFmts[numFmtId] === undefined && LOCALE_DATES[numFmtId] !== undefined) builtinFormat = numFmtId;
-        else if (customCode !== DATE_CODES[date] && isForeignCode(customCode!)) foreign = customCode!;
+        else if (customCode !== DATE_CODES[date] && isForeign) foreign = customCode!;
       }
 
       if (xfs.length === 0 && font === null && fill === null && border === null && !numFmtParsed && foreign === null && align === null) {

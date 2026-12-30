@@ -27,6 +27,7 @@
  * @internal
  */
 import { OfficeTemplateRefused, UnsupportedFormatException } from "../exceptions";
+import { ReadLimits } from "../reader/read-limits";
 import { decodePart, parseXml, partIsRefused, type XmlNode } from "../reader/xml";
 import { crc32 } from "./crc32";
 import { SourceArchive, type ArchiveEntry } from "./source-archive";
@@ -110,16 +111,17 @@ export function filesView(files: Record<string, Uint8Array>): PackageView {
  *
  * @throws OfficeTemplateRefused `macro_enabled` or `family_mismatch`
  */
-export function sourceKind(zip: PackageView): SourceKind {
+export function sourceKind(zip: PackageView, limits: ReadLimits = ReadLimits.from()): SourceKind {
   const types = zip.read("[Content_Types].xml");
   if (types !== null) {
+    count(types, limits);
     // Reading this as merely unparsable would make the package a plain document,
     // and every declaration in it would go unchecked.
     if (partIsRefused(types)) throw UnsupportedFormatException.refusedDeclaration();
     return ooxmlKind(zip, types);
   }
   const mimetype = zip.read("mimetype");
-  if (mimetype !== null) return odfKind(zip, latin1(mimetype));
+  if (mimetype !== null) return odfKind(zip, latin1(mimetype), limits);
   return DOCUMENT;
 }
 
@@ -200,13 +202,14 @@ function ooxmlKind(zip: PackageView, types: Uint8Array): SourceKind {
   return kind;
 }
 
-function odfKind(zip: PackageView, mimetype: string): SourceKind {
+function odfKind(zip: PackageView, mimetype: string, limits: ReadLimits): SourceKind {
   if (mimetype !== OWN.odfTemplate) {
     if (mimetype.startsWith("application/vnd.oasis.opendocument.") && mimetype.endsWith("-template")) {
       throw new OfficeTemplateRefused("family_mismatch");
     }
     return DOCUMENT;
   }
+  for (const part of ["content.xml", "META-INF/manifest.xml"]) count(zip.read(part), limits);
   const content = dom(zip.read("content.xml"));
   const body = content !== null ? firstByLocalName(content, "body") : null;
   const first = body?.children[0] ?? null;
@@ -216,6 +219,16 @@ function odfKind(zip: PackageView, mimetype: string): SourceKind {
     throw new OfficeTemplateRefused("family_mismatch");
   }
   return TEMPLATE;
+}
+
+/** Refuse a part with more elements than the read limits allow, before it is parsed. A part with a DOCTYPE is refused by whatever reads it. */
+function count(xml: Uint8Array | null, limits: ReadLimits): void {
+  if (xml === null) return;
+  try {
+    limits.elements(decodePart(xml));
+  } catch (error) {
+    if (!(error instanceof UnsupportedFormatException)) throw error;
+  }
 }
 
 /** Every content-type declaration as [ASCII-lowercased part name or `*.ext`, type], by local name. */

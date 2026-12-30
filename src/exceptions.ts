@@ -35,7 +35,19 @@ export class ArchiveRefused extends Error {
 }
 
 /** Which read limit was hit, as `ReadLimitExceeded.limit` names it. */
-export type ReadLimitName = "maxRows" | "maxColumns" | "maxCells" | "maxSharedStrings" | "maxDataValidations";
+export type ReadLimitName =
+  | "maxRows"
+  | "maxColumns"
+  | "maxCells"
+  | "maxSharedStrings"
+  | "maxDataValidations"
+  | "maxRepeatedCells"
+  | "maxRepeatedTextBytes"
+  | "maxMergedRegions"
+  | "maxColumnDefinitions"
+  | "maxSheets"
+  | "maxElements"
+  | "maxAttributes";
 
 const LIMIT_WORDS: Record<ReadLimitName, [string, string, string, string]> = {
   maxRows: ["a sheet has", "row", "rows", ""],
@@ -43,6 +55,13 @@ const LIMIT_WORDS: Record<ReadLimitName, [string, string, string, string]> = {
   maxCells: ["the workbook has at least", "cell", "cells", "at least "],
   maxSharedStrings: ["the workbook has", "shared string", "shared strings", ""],
   maxDataValidations: ["the workbook has at least", "data validation", "data validations", "at least "],
+  maxRepeatedCells: ["the workbook repeats at least", "cell", "cells", "at least "],
+  maxRepeatedTextBytes: ["the workbook repeats at least", "byte of text", "bytes of text", "at least "],
+  maxMergedRegions: ["the workbook has at least", "merged region", "merged regions", "at least "],
+  maxColumnDefinitions: ["a sheet has", "column definition", "column definitions", ""],
+  maxSheets: ["the workbook has", "sheet", "sheets", ""],
+  maxElements: ["one part has at least", "XML element", "XML elements", "at least "],
+  maxAttributes: ["one XML element has", "attribute", "attributes", ""],
 };
 
 /** 1234567 -> "1,234,567", as PHP's number_format() writes it, in any locale. */

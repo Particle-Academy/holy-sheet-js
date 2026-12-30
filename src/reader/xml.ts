@@ -31,6 +31,7 @@
 
 import { ArchiveRefused, UnsupportedFormatException } from "../exceptions";
 
+/** Read only: an element without attributes or children shares one empty object with every other. */
 export interface XmlNode {
   name: string;
   attrs: Record<string, string>;
@@ -94,7 +95,65 @@ function findTagEnd(src: string, from: number): number {
   return src.length;
 }
 
-const ATTR_RE = /([^\s=/]+)\s*=\s*("([^"]*)"|'([^']*)')/g;
+const NO_ATTRS: Record<string, string> = Object.freeze({});
+const NO_RAW: Array<[string, string]> = Object.freeze([]) as unknown as Array<[string, string]>;
+const NO_CHILDREN: XmlNode[] = Object.freeze([]) as unknown as XmlNode[];
+const NO_CONTENT: Array<XmlNode | string> = Object.freeze([]) as unknown as Array<XmlNode | string>;
+
+/**
+ * Elements inside each other, root included, before a part is malformed. It is
+ * libxml's own bound, so all three ports call the same part malformed, and what
+ * walks a tree by recursion cannot run out of stack.
+ */
+const MAX_DEPTH = 257;
+
+/** The white space a pattern's `\s` matches. */
+function isSpace(code: number): boolean {
+  if (code < 128) return code === 32 || (code >= 9 && code <= 13);
+  return code === 0xa0 || code === 0x1680 || (code >= 0x2000 && code <= 0x200a) || code === 0x2028 || code === 0x2029
+    || code === 0x202f || code === 0x205f || code === 0x3000 || code === 0xfeff;
+}
+
+/**
+ * Each `name = "value"` in `src` from `at`, in order: a name is anything but
+ * white space, `=` and `/`, and what is not such a pair is stepped over. One
+ * pass: the pattern this replaced started again at every character of a long
+ * run without an `=`, so 100 KB of one held a read for over a minute.
+ */
+function eachAttribute(src: string, at: number, visit: (name: string, value: string) => void): void {
+  const n = src.length;
+  let noDouble = false;
+  let noSingle = false;
+  while (at < n) {
+    let code = src.charCodeAt(at);
+    if (code === 61 || code === 47 || isSpace(code)) {
+      at++;
+      continue;
+    }
+    const start = at;
+    do code = src.charCodeAt(++at); while (at < n && code !== 61 && code !== 47 && !isSpace(code));
+    const nameEnd = at;
+    let i = at;
+    while (i < n && isSpace(src.charCodeAt(i))) i++;
+    at = i;
+    if (src.charCodeAt(i) !== 61) continue;
+    i++;
+    while (i < n && isSpace(src.charCodeAt(i))) i++;
+    at = i;
+    const quote = src.charCodeAt(i);
+    if (quote !== 34 && quote !== 39) continue;
+    if (quote === 34 ? noDouble : noSingle) continue;
+    const close = src.indexOf(quote === 34 ? '"' : "'", i + 1);
+    if (close < 0) {
+      // None after this one either, so it is never searched for twice.
+      if (quote === 34) noDouble = true;
+      else noSingle = true;
+      continue;
+    }
+    visit(src.slice(start, nameEnd), src.slice(i + 1, close));
+    at = close + 1;
+  }
+}
 
 interface RawTag {
   name: string;
@@ -105,19 +164,18 @@ interface RawTag {
 function parseTag(inner: string): RawTag {
   const trimmed = inner.trim();
   let i = 0;
-  while (i < trimmed.length && !/\s/.test(trimmed[i]!)) i++;
+  while (i < trimmed.length && !isSpace(trimmed.charCodeAt(i))) i++;
   const name = trimmed.slice(0, i);
+  if (i === trimmed.length) return { name, attrs: NO_ATTRS, raw: NO_RAW };
   const attrs: Record<string, string> = {};
   const raw: Array<[string, string]> = [];
-  const rest = trimmed.slice(i);
-  for (const m of rest.matchAll(ATTR_RE)) {
-    let rawValue = m[3] ?? m[4] ?? "";
+  eachAttribute(trimmed, i, (key, value) => {
     // A line break or tab as it stands in an attribute is a space, as every XML
     // parser reads it. One written as a character reference is kept.
-    if (/[\t\n\r]/.test(rawValue)) rawValue = rawValue.replace(/\r\n|[\t\n\r]/g, " ");
-    attrs[localName(m[1]!)] = unescapeXml(rawValue);
-    raw.push([m[1]!, rawValue]);
-  }
+    if (/[\t\n\r]/.test(value)) value = value.replace(/\r\n|[\t\n\r]/g, " ");
+    attrs[localName(key)] = unescapeXml(value);
+    raw.push([key, value]);
+  });
   return { name, attrs, raw };
 }
 
@@ -206,6 +264,40 @@ export function scanXml(
   maxDepth: number,
   visit: (depth: number, name: string, attrs: Record<string, string>) => void,
 ): void {
+  scanTags(src, (depth, start, end) => {
+    if (depth > maxDepth) return;
+    const { name, attrs } = parseTag(src.slice(start, end));
+    visit(depth, localName(name), attrs);
+  });
+}
+
+/**
+ * Refuse a part that would parse into too much, BEFORE it is parsed: `elements`
+ * and `attributes` are called with the running count of elements and with each
+ * big element's attributes, and throw. An attribute takes five characters at
+ * least, so only an element longer than `attributesFrom` of them is looked into.
+ */
+export function countXml(
+  src: string,
+  attributesFrom: number,
+  elements: (count: number) => void,
+  attributes: (count: number) => void,
+): void {
+  let count = 0;
+  // Past the end of the root too: the parse goes through whatever follows it.
+  scanTags(src, (_depth, start, end) => {
+    elements(++count);
+    if (end - start < attributesFrom * 5) return;
+    let i = start;
+    while (i < end && !isSpace(src.charCodeAt(i))) i++;
+    let here = 0;
+    eachAttribute(src.slice(i, end), 0, () => here++);
+    attributes(here);
+  }, true);
+}
+
+/** Every element of the root (or of the whole part) with its depth and where the text inside its `<` and `>` starts and ends. */
+function scanTags(src: string, tag: (depth: number, start: number, end: number) => void, all = false): void {
   let i = 0;
   const n = src.length;
   let depth = -1; // -1: before the root; 0: inside the root
@@ -237,23 +329,19 @@ export function scanXml(
       const end = src.indexOf(">", i);
       if (depth >= 0) depth--;
       // parseXml keeps only the first top-level element; so does this.
-      if (depth < 0 && seenRoot) return;
+      if (depth < 0 && seenRoot && !all) return;
       i = end < 0 ? n : end + 1;
       continue;
     }
     const end = findTagEnd(src, i + 1);
     const selfClosing = src[end - 1] === "/";
     depth++;
-    if (depth === 0 && seenRoot) return;
+    if (depth === 0 && seenRoot && !all) return;
     seenRoot = true;
-    if (depth <= maxDepth) {
-      const inner = src.slice(i + 1, selfClosing ? end - 1 : end);
-      const { name, attrs } = parseTag(inner);
-      visit(depth, localName(name), attrs);
-    }
+    tag(depth, i + 1, selfClosing ? end - 1 : end);
     if (selfClosing) {
       depth--;
-      if (depth < 0) return;
+      if (depth < 0 && !all) return;
     }
     i = end + 1;
   }
@@ -269,12 +357,13 @@ function walk(
   const root: XmlNode = { name: "#root", attrs: {}, children: [], text: "" };
   if (namespaces) root.content = [];
   const stack: XmlNode[] = [root];
-  const scopes: Array<Record<string, string>> = [{ xml: XML_NS }];
+  const scope = new NamespaceScope();
 
   const appendText = (text: string): void => {
     const top = stack[stack.length - 1]!;
+    if (top === root) return;
     top.text += text;
-    if (namespaces && text !== "") top.content!.push(text);
+    if (namespaces && text !== "") addContent(top, text);
   };
 
   while (i < n) {
@@ -307,7 +396,7 @@ function walk(
         const end = src.indexOf(">", i);
         if (stack.length > 1) {
           stack.pop();
-          if (namespaces) scopes.pop();
+          if (namespaces) scope.close();
         }
         i = end < 0 ? n : end + 1;
         continue;
@@ -316,18 +405,24 @@ function walk(
       const tagContent = src.slice(i + 1, end);
       const selfClosing = tagContent.endsWith("/");
       const { name, attrs, raw } = parseTag(selfClosing ? tagContent.slice(0, -1) : tagContent);
-      const node: XmlNode = { name: localName(name), attrs, children: [], text: "" };
+      const node: XmlNode = { name: localName(name), attrs, children: NO_CHILDREN, text: "" };
       const parent = stack[stack.length - 1]!;
-      parent.children.push(node);
+      if (stack.length > MAX_DEPTH) return { root: null, refused: false };
+      // Only the first top-level element is the document; another is not kept.
+      const kept = parent !== root || root.children.length === 0;
+      if (kept) {
+        if (parent.children === NO_CHILDREN) parent.children = [node];
+        else parent.children.push(node);
+      }
 
-      let scope: Record<string, string> | undefined;
       if (namespaces) {
-        scope = resolveNamespaces(node, name, raw, scopes[scopes.length - 1]!);
-        parent.content!.push(node);
+        resolveNamespaces(node, name, raw, scope);
+        if (kept) addContent(parent, node);
       }
       if (!selfClosing) {
         stack.push(node);
-        if (scope) scopes.push(scope);
+      } else if (namespaces) {
+        scope.close();
       }
       i = end + 1;
     } else {
@@ -341,23 +436,61 @@ function walk(
   return { root: root.children[0] ?? null, refused: false };
 }
 
+function addContent(node: XmlNode, item: XmlNode | string): void {
+  if (node.content === NO_CONTENT) node.content = [item];
+  else node.content!.push(item);
+}
+
+/**
+ * The namespace each prefix is bound to at one point of the walk. An element
+ * adds what it declares and takes it back when it closes. The table is never
+ * copied: a copy for every element that declares one made a 1 MB part of nested
+ * declarations take gigabytes.
+ */
+class NamespaceScope {
+  private readonly bound = new Map<string, string>([["xml", XML_NS]]);
+  /** For each open element, what its declarations replaced; null for the usual one that has none. */
+  private readonly replaced: Array<Array<[string, string | undefined]> | null> = [];
+
+  open(raw: Array<[string, string]>): void {
+    let before: Array<[string, string | undefined]> | null = null;
+    for (const [key, value] of raw) {
+      if (key !== "xmlns" && !key.startsWith("xmlns:")) continue;
+      const prefix = key === "xmlns" ? "" : key.slice(6);
+      (before ??= []).push([prefix, this.bound.get(prefix)]);
+      this.bound.set(prefix, unescapeXml(value));
+    }
+    this.replaced.push(before);
+  }
+
+  close(): void {
+    const before = this.replaced.pop() ?? null;
+    if (before === null) return;
+    for (let i = before.length - 1; i >= 0; i--) {
+      const [prefix, uri] = before[i]!;
+      if (uri === undefined) this.bound.delete(prefix);
+      else this.bound.set(prefix, uri);
+    }
+  }
+
+  uri(prefix: string): string {
+    return this.bound.get(prefix) ?? "";
+  }
+}
+
 function resolveNamespaces(
   node: XmlNode,
   qname: string,
   raw: Array<[string, string]>,
-  parentScope: Record<string, string>,
-): Record<string, string> {
-  let scope = parentScope;
-  for (const [key, value] of raw) {
-    if (key === "xmlns" || key.startsWith("xmlns:")) {
-      if (scope === parentScope) scope = { ...parentScope };
-      scope[key === "xmlns" ? "" : key.slice(6)] = unescapeXml(value);
-    }
-  }
+  scope: NamespaceScope,
+): void {
+  scope.open(raw);
 
   const colon = qname.indexOf(":");
-  node.ns = scope[colon >= 0 ? qname.slice(0, colon) : ""] ?? "";
-  node.content = [];
+  node.ns = scope.uri(colon >= 0 ? qname.slice(0, colon) : "");
+  node.content = NO_CONTENT;
+  node.nsAttrs = NO_ATTRS;
+  if (raw.length === 0) return;
 
   const nsAttrs: Record<string, string> = {};
   for (const [key, value] of raw) {
@@ -367,12 +500,10 @@ function resolveNamespaces(
     if (idx < 0) {
       nsAttrs[key] = normalised;
     } else {
-      nsAttrs[`{${scope[key.slice(0, idx)] ?? ""}}${key.slice(idx + 1)}`] = normalised;
+      nsAttrs[`{${scope.uri(key.slice(0, idx))}}${key.slice(idx + 1)}`] = normalised;
     }
   }
   node.nsAttrs = nsAttrs;
-
-  return scope;
 }
 
 /** First child element with the given local name. */

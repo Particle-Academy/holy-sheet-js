@@ -11,6 +11,7 @@ import {
   unzipSync,
   zipSync,
 } from "../src";
+import { ReadLimits } from "../src/reader/read-limits";
 
 /**
  * CC-fancy-0012 (sheet selection, the rows view) and CC-fancy-0013 (read
@@ -54,11 +55,19 @@ describe("read options (shared cases)", () => {
 
   for (const c of CASES.read) {
     it(`read: ${c.name}`, () => {
-      const got = outcome(() => Agent.read(fixture(c.file), c.options));
+      const bytes = fixture(c.file);
+      const start = performance.now();
+      const got = outcome(() => Agent.read(bytes, c.options));
+      const seconds = (performance.now() - start) / 1000;
       if (c.refused) expect(got.refused).toEqual(c.refused);
       else if (c.sheetNotFound) expect(got.sheetNotFound).toEqual(c.sheetNotFound);
-      else expect((got.value as Any).sheets.map((s: Any) => s.name)).toEqual(c.sheets);
-    });
+      else {
+        const sheets: Any[] = (got.value as Any).sheets;
+        expect(sheets.map((s) => s.name)).toEqual(c.sheets);
+        if (c.cells) expect(sheets.map((s) => Object.keys(s.cells).length)).toEqual(c.cells);
+      }
+      if (c.seconds) expect(seconds).toBeLessThan(c.seconds);
+    }, 60_000);
   }
 
   for (const c of CASES.rows) {
@@ -76,6 +85,35 @@ describe("read options (shared cases)", () => {
 });
 
 describe("read options (this port)", () => {
+  it("raises the limits nobody gave with the archive limits", () => {
+    for (const c of CASES.derivedLimits) {
+      expect((ReadLimits.from(c.limits) as Any).limits).toMatchObject(c.then);
+    }
+  });
+
+  it("hides what many merged regions cover in time that grows with the sheet", () => {
+    const cells: Any = {};
+    const mergedRegions: Any[] = [];
+    for (let i = 1; i <= 60000; i++) {
+      cells[`A${i}`] = { value: i };
+      cells[`B${i}`] = { value: "hidden" };
+      mergedRegions.push({ start: `A${i}`, end: `B${i}` });
+    }
+    const start = performance.now();
+    const rows = Agent.rows({ name: "S", cells, mergedRegions } as Any);
+    expect(performance.now() - start).toBeLessThan(5000);
+    expect(rows).toHaveLength(60000);
+    expect(rows[59999]).toEqual([60000]);
+  }, 60_000);
+
+  it("reads a wide CSV header over many short rows in time that grows with the text", () => {
+    const csv = Array.from({ length: 16000 }, (_, i) => `h${i}`).join(",") + "\n" + "1\n".repeat(40000);
+    const start = performance.now();
+    const schema: Any = Agent.fromCsv(csv);
+    expect(performance.now() - start).toBeLessThan(5000);
+    expect(schema.sheets[0].rows).toHaveLength(40000);
+  }, 60_000);
+
   it("is still an ArchiveRefused, so an existing catch keeps catching", () => {
     expect(() => Agent.read(fixture("two-sheets.xlsx"), { limits: { maxRows: 1 } })).toThrow(ArchiveRefused);
   });

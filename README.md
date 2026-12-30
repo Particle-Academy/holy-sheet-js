@@ -89,8 +89,24 @@ const rows = Agent.rows(schema.sheets[0]);
 
 A read is bounded by what the file expands into, not only its bytes:
 `maxRows` (default 1,048,576, per sheet), `maxColumns` (16,384, per sheet),
-`maxCells` (20,000,000, the workbook), `maxSharedStrings` (20,000,000) and
+`maxCells` (5,368,709, the workbook), `maxSharedStrings` (20,000,000) and
 `maxDataValidations` (100,000, the workbook, every range a rule covers).
+What a small file can multiply has limits of its own:
+
+| Limit | Default | Counts |
+|---|---|---|
+| `maxRepeatedCells` | 250,000 | the whole workbook, cells the file repeats instead of storing: ODS repeat counts, and a sheet part a second sheet names too. They count toward `maxCells` as well. Raise it for a LibreOffice sheet with one value or one row repeated over more cells than that |
+| `maxRepeatedTextBytes` | 268,435,456 (256 MiB), or `maxExpandedBytes` if you raise it past that | the whole workbook, UTF-8 bytes of text that cells share or repeat, once for each use: shared strings, repeated ODS text, ODS runs of spaces |
+| `maxMergedRegions` | 100,000 | the whole workbook, a repeated ODS span once for each repeat |
+| `maxColumnDefinitions` | 16,384, or `maxColumns` if you raise it past that | per sheet: `<col>` elements |
+| `maxSheets` | 10,000 | the sheets the read is asked for |
+| `maxElements` | 8,388,608, or 1 for 8 bytes of `maxPartBytes` if that is more | per part: XML elements, used or not |
+| `maxAttributes` | 256 | per XML element, namespace declarations included |
+
+`maxCells` is 1 for 50 bytes of `maxExpandedBytes` when you raise that and the
+result is more than the default, to 20,000,000. One sheet can never have more
+than 16,777,216 cells here: a JavaScript `Map` holds no more, and the refusal
+names `maxCells`.
 Each is checked before what it counts is built. Override any with a positive
 integer (`DEFAULT_READ_LIMITS` holds the defaults); anything else is
 `ArchiveRefused` with reason `read_limits`.
@@ -119,8 +135,8 @@ Every limit a read enforces is a setting (2.14+), in `read()` and
 `describe()`'s `limits`: `maxArchiveBytes` (default 64 MiB), `maxEntries`
 (16,384), `maxPartBytes` (64 MiB), `maxExpandedBytes` (256 MiB),
 `maxCompressionRatio` (1,000), `maxRows` (1,048,576), `maxColumns` (16,384),
-`maxCells` (20,000,000), `maxSharedStrings` (20,000,000),
-`maxDataValidations` (100,000).
+`maxCells` (5,368,709), `maxSharedStrings` (20,000,000),
+`maxDataValidations` (100,000), and the seven in the table above.
 `DEFAULT_ARCHIVE_LIMITS` and `DEFAULT_READ_LIMITS` hold the defaults.
 
 ```ts

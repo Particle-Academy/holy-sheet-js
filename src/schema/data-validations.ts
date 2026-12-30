@@ -52,7 +52,7 @@ const isList = (v: unknown): v is Any[] => Array.isArray(v) || (isPlainObject(v)
 const asList = (v: Any): Any[] => (Array.isArray(v) ? v : []);
 
 export const DataValidations = {
-  problems(dv: unknown, ownSheet: string, sheetNames: string[] | null, column: boolean, dataRows: number): DvProblem[] {
+  problems(dv: unknown, ownSheet: string, sheetNames: string[] | ReadonlySet<string> | null, column: boolean, dataRows: number): DvProblem[] {
     if (!isObj(dv)) {
       return [["", "object", typeOf(dv), dv, column
         ? 'A column validation is an object: {"type": "list", "values": ["Open", "Closed"]}.'
@@ -267,7 +267,7 @@ export const DataValidations = {
   },
 };
 
-function listProblems(d: Record<string, Any>, ownSheet: string, sheetNames: string[] | null): DvProblem[] {
+function listProblems(d: Record<string, Any>, ownSheet: string, sheetNames: string[] | ReadonlySet<string> | null): DvProblem[] {
   const out: DvProblem[] = [];
   const hasValues = has(d, "values");
   const hasSource = has(d, "source");
@@ -300,7 +300,7 @@ function listProblems(d: Record<string, Any>, ownSheet: string, sheetNames: stri
     if (range === null) {
       out.push([".source", "a cell range like \"'Lists'!A1:A10\"", typeOf(d.source), d.source,
         "The cells holding the choices: \"A2:A20\" on this sheet, or \"'Lists'!A1:A10\" on another."]);
-    } else if (sheetNames !== null && !sheetNames.includes(range.sheet)) {
+    } else if (sheetNames !== null && !(Array.isArray(sheetNames) ? sheetNames.includes(range.sheet) : (sheetNames as ReadonlySet<string>).has(range.sheet))) {
       out.push([".source", "a sheet in this workbook", "unknown sheet", d.source,
         `There is no sheet named "${range.sheet}". Name the sheet exactly as sheets[].name has it.`]);
     }

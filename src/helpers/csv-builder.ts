@@ -26,34 +26,39 @@ export const CsvBuilder = {
 
     const headers = rows[0]!.map((v) => String(v));
     // The decimal places each number was written with: "3.00" is 3 with two.
-    const places: number[][] = [];
-    const dataRows = rows.slice(1).map((row, r) => {
-      places[r] = [];
-      return row.map((cell, c) => {
+    // By column, as [row, places], and only where there are any.
+    const places = new Map<number, Array<[row: number, places: number]>>();
+    const dataRows = rows.slice(1).map((row, r) =>
+      row.map((cell, c) => {
         const number = numberOf(cell);
         if (number !== null) {
-          places[r]![c] = number.places;
+          if (number.places > 0) {
+            const column = places.get(c);
+            if (column === undefined) places.set(c, [[r, number.places]]);
+            else column.push([r, number.places]);
+          }
           return number.value;
         }
         return isNumericString(cell) || cell.startsWith("=") ? { value: cell } : cell;
-      });
-    });
+      }),
+    );
 
     const schema = ArrayBuilder.build(dataRows, headers, sheetName, options);
     const sheet = schema.sheets[0]!;
     for (const [c, column] of ((sheet.columns ?? []) as ColumnSchema[]).entries()) {
-      const most = places.reduce((max, row) => Math.max(max, row[c] ?? 0), 0);
-      if (most === 0) continue;
+      const written = places.get(c);
+      if (written === undefined) continue;
+      const most = written.reduce((max, [, n]) => Math.max(max, n), 0);
       if (column.type === "integer" || column.type === "number" || column.type === "currency") {
         if (most > (column.decimals ?? 0)) {
           if (column.type === "integer") column.type = "number";
           column.decimals = Math.min(10, most);
         }
       } else if (column.type === "auto") {
-        dataRows.forEach((row, r) => {
-          const n = places[r]![c] ?? 0;
-          if (n > 0) (row as unknown[])[c] = { value: row[c], format: { decimals: Math.min(10, n) } };
-        });
+        for (const [r, n] of written) {
+          const row = dataRows[r] as unknown[];
+          row[c] = { value: row[c], format: { decimals: Math.min(10, n) } };
+        }
       }
     }
     return schema;
