@@ -207,6 +207,9 @@ function writtenCurrency(code: string): string | null {
     const known = symbolToIso(text);
     if (known === null && !/^[A-Z]{3} $/.test(text)) return null;
     iso = known ?? text.slice(0, 3);
+    // `"CHF "#,##0`: the writer has a sign for this one, so it would show as
+    // something else (`CHF5`, `$5` for `"USD "`). The code is kept.
+    if (known === null && (iso === "CNY" || Object.values(SYMBOL_TO_ISO).includes(iso))) return null;
     token = code.slice(0, end + 1);
   } else if (code.startsWith("[$¥-804]")) {
     iso = "CNY";

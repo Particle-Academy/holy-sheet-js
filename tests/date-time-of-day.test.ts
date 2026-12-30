@@ -20,7 +20,7 @@ if (!existsSync(FILE)) {
 }
 
 type Any = any; // eslint-disable-line @typescript-eslint/no-explicit-any
-const { cases: CASES, results: RESULTS, ods: ODS }: { cases: Any[]; results: Any[]; ods: Any[] } = JSON.parse(readFileSync(FILE, "utf8"));
+const { cases: CASES, results: RESULTS, formulas: FORMULAS, ods: ODS }: { cases: Any[]; results: Any[]; formulas: Any[]; ods: Any[] } = JSON.parse(readFileSync(FILE, "utf8"));
 
 const write = (cell: Any): Uint8Array => Agent.toBytes({ sheets: [{ name: "S", cells: { A1: cell } }] } as Any);
 const a1 = (read: Any): Any => read.sheets[0].cells.A1;
@@ -30,6 +30,15 @@ it.each(RESULTS.map((r) => [r.value, r.type] as const))("writes the stored formu
   const xml = new TextDecoder().decode(unzipSync(bytes)["xl/worksheets/sheet1.xml"]!);
   expect(xml).toContain(`<c r="A1"${type === "" ? "" : ` t="${type}"`}><f>`);
   expect(a1(Agent.read(bytes)).computedValue).toBe(value);
+});
+
+it.each(FORMULAS.map((r) => [r.formula, r.value, r.type] as const))("returns the result of =%s as the same kind of value", (formula, value, type) => {
+  const bytes = Agent.toBytes({ sheets: [{ name: "S", cells: { A1: { value: 7 }, B1: { formula, computedValue: value } } }] } as Any);
+  const read = Agent.read(bytes) as Any;
+  expect(new TextDecoder().decode(unzipSync(bytes)["xl/worksheets/sheet1.xml"]!)).toContain(`<c r="B1" t="${type}"`);
+  expect(read.sheets[0].cells.B1).toMatchObject({ formula, computedValue: value });
+  // And once more, as a file that is opened and saved.
+  expect((Agent.read(Agent.toBytes(read)) as Any).sheets).toEqual(read.sheets);
 });
 
 describe("a date cell keeps the whole value the file has", () => {
