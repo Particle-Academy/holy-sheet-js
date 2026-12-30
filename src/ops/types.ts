@@ -100,11 +100,13 @@ export interface AddSheetOp {
   sheet: SheetSchema | Record<string, unknown>;
 }
 
+/** Remove a sheet. What refers to it then says `#REF!`. */
 export interface RemoveSheetOp {
   type: "remove_sheet";
   sheet: string;
 }
 
+/** Rename a sheet. What refers to it follows. */
 export interface RenameSheetOp {
   type: "rename_sheet";
   sheet: string;

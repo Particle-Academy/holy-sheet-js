@@ -234,6 +234,19 @@ export class FormulaLinter {
         tokens.push({ type: "IDENT", value: src.slice(start, i) });
         continue;
       }
+      // #REF!A1, a reference whose sheet was removed. Read as a sheet that
+      // cannot be there ("?" is not allowed in a name), so it is #REF! where it
+      // is used and nothing in the IF branch not taken.
+      if (ch === "#" && src.slice(i, i + 5).toUpperCase() === "#REF!") {
+        i += 5;
+        // SUM(#REF!A1:#REF!B2) is one range on one lost sheet.
+        const last = tokens[tokens.length - 1];
+        if (last === undefined || last.type !== "OP" || last.value !== ":") {
+          tokens.push({ type: "SHEET", value: "#REF?" }, { type: "OP", value: "!" });
+        }
+        if (i >= len || !(isAlpha(src[i]!) || src[i] === "$")) tokens.push({ type: "IDENT", value: "A1" });
+        continue;
+      }
       if (i + 1 < len) {
         const two = src.slice(i, i + 2);
         if (two === "<=" || two === ">=" || two === "<>") {
@@ -804,6 +817,10 @@ export class FormulaLinter {
   }
 
   private hintRef(formula: string): string {
+    if (formula.toUpperCase().includes("#REF!")) {
+      return "The formula says #REF! where it read a sheet or cells that have since been removed. Refer to cells that are in the workbook.";
+    }
+
     // Name the sheet when that is what is missing. "A cell doesn't exist" sends
     // an agent to check column letters in a sheet it never created.
     for (const m of formula.matchAll(new RegExp(SHEET_QUALIFIER, "g"))) {

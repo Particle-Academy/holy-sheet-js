@@ -17,6 +17,7 @@ import {
   valuesOf,
 } from "./php";
 import { SheetOpSchema } from "./sheet-op-schema";
+import { retarget } from "./sheet-references";
 
 /**
  * Apply `SheetOpSchema` ops to a Holy Sheet schema, returning a new schema.
@@ -40,6 +41,9 @@ import { SheetOpSchema } from "./sheet-op-schema";
  * The row and column ops move cells, merged regions and column widths. They do
  * not rewrite formula text: a formula that should follow an inserted row is a
  * change to that cell, and a diff records it as one.
+ *
+ * A sheet is only known by its name, so `rename_sheet` and `remove_sheet` do
+ * change what names it: see `sheet-references.ts`.
  */
 export const SheetReducer = {
   /** Sheet keys the granular ops address. A sheet with any other key is authored form. */
@@ -75,7 +79,7 @@ export const SheetReducer = {
       return out;
     }
 
-    const sheets: Any[] = isArr(get(schema, "sheets")) ? valuesOf(schema.sheets) : [];
+    let sheets: Any[] = isArr(get(schema, "sheets")) ? valuesOf(schema.sheets) : [];
 
     if (type === "add_sheet") {
       if (!isArr(get(op, "sheet"))) {
@@ -106,12 +110,18 @@ export const SheetReducer = {
 
     switch (type) {
       case "remove_sheet":
+        schema = retarget({ ...schema, sheets }, at, null);
+        sheets = schema.sheets;
         sheets.splice(at, 1);
         break;
 
-      case "rename_sheet":
-        sheets[at] = { ...sheets[at], name: phpString(get(op, "name") ?? sheets[at].name) };
+      case "rename_sheet": {
+        const name = phpString(get(op, "name") ?? sheets[at].name);
+        schema = retarget({ ...schema, sheets }, at, name);
+        sheets = schema.sheets;
+        sheets[at] = { ...sheets[at], name };
         break;
+      }
 
       case "move_sheet": {
         const [moved] = sheets.splice(at, 1);
