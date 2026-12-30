@@ -111,7 +111,10 @@ function parseTag(inner: string): RawTag {
   const raw: Array<[string, string]> = [];
   const rest = trimmed.slice(i);
   for (const m of rest.matchAll(ATTR_RE)) {
-    const rawValue = m[3] ?? m[4] ?? "";
+    let rawValue = m[3] ?? m[4] ?? "";
+    // A line break or tab as it stands in an attribute is a space, as every XML
+    // parser reads it. One written as a character reference is kept.
+    if (/[\t\n\r]/.test(rawValue)) rawValue = rawValue.replace(/\r\n|[\t\n\r]/g, " ");
     attrs[localName(m[1]!)] = unescapeXml(rawValue);
     raw.push([m[1]!, rawValue]);
   }

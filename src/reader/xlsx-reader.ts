@@ -6,6 +6,7 @@ import { unzipSync } from "../zip";
 import { filesView, sourceKind } from "../zip/office-template";
 import { MissingPartException, SheetNotFoundException } from "../exceptions";
 import { CommentsParser } from "./comments-parser";
+import { lower } from "./data-validations-parser";
 import { ReadLimits } from "./read-limits";
 import { RelsParser } from "./rels-parser";
 import { SharedStringsParser } from "./shared-strings-parser";
@@ -79,6 +80,11 @@ export class XlsxReader {
       if (!names.includes(only)) throw new SheetNotFoundException(only, names);
     }
 
+    // What a data validation may point at: a sheet that is being read, or a
+    // name for a range on one.
+    const described = els(el(workbookDoc, "sheets"), "sheet").map((s) => at(s, "name") ?? "").filter((n) => only === null || n === only);
+    const names = namesBySheet(workbookDoc);
+
     const sheets: Sheet[] = [];
     // The position in workbook.xml of each described sheet: activeTab counts
     // the <sheet> elements. Every listed sheet is described (a missing part
@@ -107,7 +113,8 @@ export class XlsxReader {
         comments = { ...comments, ...CommentsParser.parse(commentsXml) };
       }
 
-      let sheet = WorksheetParser.parse(worksheetXml, name, stylesIndex, comments, sharedStrings, limits);
+      let sheet = WorksheetParser.parse(worksheetXml, name, stylesIndex, comments, sharedStrings, limits, described,
+        new Map([...(names.get(null) ?? []), ...(names.get(position) ?? [])]), date1904);
 
       // Charts: sheet rels -> drawing -> drawing rels -> chart parts (see PHP).
       const charts: NormalizedChart[] = [];
@@ -149,6 +156,25 @@ export class XlsxReader {
     if (created) meta["created"] = created.text;
     return meta;
   }
+}
+
+/**
+ * What each defined name stands for, lower-cased (ASCII, as names ignore case),
+ * by the position of the sheet it belongs to, or null for the whole workbook.
+ * Mirrors PHP `XlsxReader::namesBySheet`.
+ */
+function namesBySheet(workbook: XmlNode): Map<number | null, Map<string, string>> {
+  const out = new Map<number | null, Map<string, string>>();
+  for (const dn of els(el(workbook, "definedNames"), "definedName")) {
+    const scope = at(dn, "localSheetId") ?? "";
+    if (scope !== "" && !/^[0-9]{1,9}$/.test(scope)) continue;
+    const key = scope === "" ? null : Number(scope);
+    const names = out.get(key) ?? new Map<string, string>();
+    out.set(key, names);
+    const name = lower(at(dn, "name") ?? "");
+    if (!names.has(name)) names.set(name, dn.text.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, ""));
+  }
+  return out;
 }
 
 /**

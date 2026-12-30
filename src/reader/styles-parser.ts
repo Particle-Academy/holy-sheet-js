@@ -1,4 +1,5 @@
-import { BORDER_STYLES, CellFormat } from "../workbook/cell-format";
+import { BORDER_STYLES, CellFormat, LOCALE_DATES } from "../workbook/cell-format";
+import { DATE_CODES } from "../writer/format/num-fmt-builder";
 import { NumFmtParser, type NumFmtParsed } from "./format/num-fmt-parser";
 import { asciiLower, phpTrim } from "./ods/ns";
 import { utf8Length } from "../util";
@@ -46,14 +47,21 @@ export const StylesParser = {
       const numFmtParsed = customCode !== undefined ? NumFmtParser.parse(customCode) : null;
       // A code no displayFormat describes is kept verbatim, so it is reported
       // (and written back) rather than silently lost.
-      const foreign = numFmtParsed === null && customCode !== undefined && isForeignCode(customCode) ? customCode : null;
+      let foreign = numFmtParsed === null && customCode !== undefined && isForeignCode(customCode) ? customCode : null;
+      // A date keeps the layout it has in the file.
+      const date = numFmtParsed?.displayFormat;
+      let builtinFormat: number | null = null;
+      if (date === "date" || date === "datetime") {
+        if (numFmts[numFmtId] === undefined && LOCALE_DATES[numFmtId] !== undefined) builtinFormat = numFmtId;
+        else if (customCode !== DATE_CODES[date] && isForeignCode(customCode!)) foreign = customCode!;
+      }
 
       if (xfs.length === 0 && font === null && fill === null && border === null && !numFmtParsed && foreign === null && align === null) {
         xfs.push(null);
         continue;
       }
 
-      xfs.push(buildCellFormat(font, fill, border, numFmtParsed, align, foreign));
+      xfs.push(buildCellFormat(font, fill, border, numFmtParsed, align, foreign, builtinFormat));
     }
 
     return xfs;
@@ -124,6 +132,7 @@ function buildCellFormat(
   numFmt: NumFmtParsed | null,
   align: string | null,
   formatCode: string | null = null,
+  builtinFormat: number | null = null,
 ): CellFormat {
   return new CellFormat({
     bold: font?.bold ?? false,
@@ -139,12 +148,13 @@ function buildCellFormat(
     borderBottom: border?.bottom ?? null,
     borderLeft: border?.left ?? null,
     // Beside a kept code: the currency it names, when it is certain about it.
-    currency: numFmt?.currency ?? (formatCode !== null ? NumFmtParser.currencyOf(formatCode) : null),
+    currency: numFmt?.currency ?? (formatCode !== null && numFmt === null ? NumFmtParser.currencyOf(formatCode) : null),
     formatCode,
     borderTopStyle: border?.styles.top ?? null,
     borderRightStyle: border?.styles.right ?? null,
     borderBottomStyle: border?.styles.bottom ?? null,
     borderLeftStyle: border?.styles.left ?? null,
+    builtinFormat,
   });
 }
 

@@ -1,4 +1,8 @@
 import type { CellFormat } from "../../workbook/cell-format";
+import { NumFmtParser } from "../../reader/format/num-fmt-parser";
+
+/** The layout a date has when nothing says otherwise. */
+export const DATE_CODES = { date: "yyyy-mm-dd", datetime: "yyyy-mm-dd hh:mm:ss" } as const;
 
 /**
  * Builds the Excel number-format code for a CellFormat. Returns null when no
@@ -25,9 +29,11 @@ export const NumFmtBuilder = {
       case "currency":
         return currencyFormat(format.currency, decimals);
       case "date":
-        return "yyyy-mm-dd";
       case "datetime":
-        return "yyyy-mm-dd hh:mm:ss";
+        // A date's own layout (`dd/mm/yyyy`) beside its displayFormat is the one
+        // to write, as long as it is a layout for that: a code left over from
+        // another displayFormat is not.
+        return format.formatCode !== null && NumFmtParser.parse(format.formatCode)?.displayFormat === df ? format.formatCode : DATE_CODES[df];
       default:
         return null;
     }

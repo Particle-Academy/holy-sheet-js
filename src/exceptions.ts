@@ -35,13 +35,14 @@ export class ArchiveRefused extends Error {
 }
 
 /** Which read limit was hit, as `ReadLimitExceeded.limit` names it. */
-export type ReadLimitName = "maxRows" | "maxColumns" | "maxCells" | "maxSharedStrings";
+export type ReadLimitName = "maxRows" | "maxColumns" | "maxCells" | "maxSharedStrings" | "maxDataValidations";
 
 const LIMIT_WORDS: Record<ReadLimitName, [string, string, string, string]> = {
   maxRows: ["a sheet has", "row", "rows", ""],
   maxColumns: ["a sheet has", "column", "columns", ""],
   maxCells: ["the workbook has at least", "cell", "cells", "at least "],
   maxSharedStrings: ["the workbook has", "shared string", "shared strings", ""],
+  maxDataValidations: ["the workbook has at least", "data validation", "data validations", "at least "],
 };
 
 /** 1234567 -> "1,234,567", as PHP's number_format() writes it, in any locale. */

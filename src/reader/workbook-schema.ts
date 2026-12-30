@@ -1,3 +1,4 @@
+import { DataValidations } from "../schema/data-validations";
 import type { Cell } from "../workbook/cell";
 import type { CellComment } from "../workbook/cell-comment";
 import type { CellFormat } from "../workbook/cell-format";
@@ -70,6 +71,9 @@ function sheetToSchema(sheet: Sheet, date1904 = false): Record<string, unknown> 
   }
   if (sheet.charts.length > 0) {
     out["charts"] = sheet.charts.map((c) => chartToSchema(c, sheet.name));
+  }
+  if (sheet.dataValidations.length > 0) {
+    out["dataValidations"] = sheet.dataValidations.map((r) => DataValidations.toSchema(r, sheet.name));
   }
   return out;
 }
@@ -148,6 +152,7 @@ function formatToObject(f: CellFormat): Record<string, unknown> {
   }
   if (f.currency !== null) out["currency"] = f.currency;
   if (f.formatCode !== null) out["formatCode"] = f.formatCode;
+  if (f.builtinFormat !== null) out["builtinFormat"] = f.builtinFormat;
   return out;
 }
 

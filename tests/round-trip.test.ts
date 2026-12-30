@@ -58,7 +58,7 @@ describe("what the writer writes, the reader reads", () => {
         data: name === "xl/styles.xml" ? new TextEncoder().encode(styles.replace('<xf numFmtId="164"', `<xf numFmtId="${id}"`)) : data,
       })),
     );
-    expect(readCell(bytes)).toEqual({ value: 1234.5, format: c.format });
+    expect(readCell(bytes)).toEqual({ value: c.value ?? 1234.5, format: c.format });
   });
 
   it("does not take an unbounded number of decimal places from an .ods", () => {

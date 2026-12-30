@@ -1,6 +1,7 @@
 import { CellAddress } from "../workbook/cell-address";
 import { ChartRange } from "../workbook/chart-range";
 import { DateConverter } from "../writer/format/date-converter";
+import { DateInverter } from "../reader/format/date-inverter";
 import { formatFloat, isPlainObject, typeOf } from "../util";
 import { ColumnWidths } from "./column-widths";
 
@@ -166,6 +167,39 @@ export const DataValidations = {
     };
   },
 
+  /**
+   * A rule in normal form as the schema writes it: the inverse of
+   * `normalize()`. The operator is always named; every other key at its default
+   * is left out. Mirrors PHP `DataValidations::toSchema`.
+   */
+  toSchema(rule: NormalizedValidation, ownSheet: string): Record<string, unknown> {
+    const out: Record<string, unknown> = { range: rule.sqref, type: rule.type };
+    if (rule.type === "list") {
+      if (rule.formula1.startsWith('"')) out.values = rule.formula1.slice(1, -1).replace(/""/g, '"').split(",");
+      else out.source = ChartRange.parse(rule.formula1, ownSheet)!.toSchema(ownSheet);
+    } else {
+      const value = (text: string): string | number => (rule.type === "date" ? DateInverter.valueOf(Number(text))! : Number(text));
+      out.operator = rule.operator ?? "between";
+      if (rule.formula2 !== null) {
+        out.min = value(rule.formula1);
+        out.max = value(rule.formula2);
+      } else {
+        out.value = value(rule.formula1);
+      }
+    }
+    if (!rule.allowBlank) out.allowBlank = false;
+    if (rule.hideDropdown) out.showDropdown = false;
+    const said = (box: { title: string; text: string }): Record<string, string> => ({
+      ...(box.title !== "" ? { title: box.title } : {}),
+      ...(box.text !== "" ? { text: box.text } : {}),
+    });
+    const prompt = rule.prompt !== null ? said(rule.prompt) : {};
+    if (Object.keys(prompt).length > 0) out.prompt = prompt;
+    const error = { ...(rule.error.style !== "stop" ? { style: rule.error.style } : {}), ...said(rule.error) };
+    if (Object.keys(error).length > 0) out.error = error;
+    return out;
+  },
+
   /** Column rules first, in column order, then the sheet's own list. */
   forSheet(sheet: Record<string, Any>, name: string): NormalizedValidation[] {
     const out: NormalizedValidation[] = [];
@@ -197,6 +231,11 @@ export const DataValidations = {
   /** `<dataValidations>`, or "" for none. Attribute order is PHP's (CT_DataValidation's). */
   xml(rules: NormalizedValidation[], escape: (s: string) => string): string {
     if (rules.length === 0) return "";
+    // A message is an attribute, where a line break reads as a space: it is
+    // written _x000a_, as spreadsheet applications write it. Text that already
+    // looks like that has its underscore written out.
+    const message = (s: string): string =>
+      escape(s.replace(/_(?=x[0-9A-Fa-f]{4}_)/g, "_x005f_").replace(/\r\n|\n|\r/g, "_x000a_").replace(/\t/g, "_x0009_"));
     let xml = `<dataValidations count="${rules.length}">`;
     for (const r of rules) {
       xml +=
@@ -208,10 +247,10 @@ export const DataValidations = {
         (r.hideDropdown ? ' showDropDown="1"' : "") +
         (r.prompt !== null ? ' showInputMessage="1"' : "") +
         ' showErrorMessage="1"' +
-        (r.error.title !== "" ? ` errorTitle="${escape(r.error.title)}"` : "") +
-        (r.error.text !== "" ? ` error="${escape(r.error.text)}"` : "") +
-        (r.prompt !== null && r.prompt.title !== "" ? ` promptTitle="${escape(r.prompt.title)}"` : "") +
-        (r.prompt !== null && r.prompt.text !== "" ? ` prompt="${escape(r.prompt.text)}"` : "") +
+        (r.error.title !== "" ? ` errorTitle="${message(r.error.title)}"` : "") +
+        (r.error.text !== "" ? ` error="${message(r.error.text)}"` : "") +
+        (r.prompt !== null && r.prompt.title !== "" ? ` promptTitle="${message(r.prompt.title)}"` : "") +
+        (r.prompt !== null && r.prompt.text !== "" ? ` prompt="${message(r.prompt.text)}"` : "") +
         ` sqref="${r.sqref}">` +
         `<formula1>${escape(r.formula1)}</formula1>` +
         (r.formula2 !== null ? `<formula2>${escape(r.formula2)}</formula2>` : "") +
@@ -337,7 +376,7 @@ function gridRange(ref: unknown, ownSheet: string): ChartRange | null {
 }
 
 /** $A$1:$A$9 on the rule's own sheet, 'Lists'!$A$1:$A$9 on another. */
-function sourceFormula(r: ChartRange, ownSheet: string): string {
+export function sourceFormula(r: ChartRange, ownSheet: string): string {
   const from = "$" + CellAddress.letter(r.c1) + "$" + r.r1;
   const to = "$" + CellAddress.letter(r.c2) + "$" + r.r2;
   const ref = from === to ? from : from + ":" + to;
@@ -357,7 +396,7 @@ function whole(v: unknown): number | null {
 }
 
 /** An operand as the text of its formula, or null when it is not one for this type. */
-function operand(v: unknown, type: string): string | null {
+export function operand(v: unknown, type: string): string | null {
   switch (type) {
     case "whole":
     case "textLength": {

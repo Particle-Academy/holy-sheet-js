@@ -32,8 +32,11 @@ export const CellAddress = {
 
   /** Parse an A1 address into [columnIndex, rowNumber] (1-based row), or null. */
   parse(address: string): [number, number] | null {
-    const m = /^([A-Z]+)(\d+)$/.exec(address.trim().toUpperCase());
-    if (!m) return null;
+    const trimmed = address.trim();
+    // No sheet has an address this long, and a file can hold one of any length.
+    if (trimmed.length > 40) return null;
+    const m = /^([A-Z]+)(\d+)$/.exec(trimmed.toUpperCase());
+    if (!m || m[1]!.length > 12) return null;
     return [CellAddress.index(m[1]!), parseInt(m[2]!, 10)];
   },
 };

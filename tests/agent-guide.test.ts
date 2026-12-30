@@ -9,7 +9,7 @@ import { Agent } from "../src";
  * engine pins this hash over LF-normalised content; edit all three copies,
  * then all three constants.
  */
-const AGENT_GUIDE_SHA256 = "ba0c8cbc49b3bbfdfe877a2385ae138173502190337a68c8f4ca9cfea5b1a6c3";
+const AGENT_GUIDE_SHA256 = "2762bf66fd49075762a6bcbae3614f2a1df0764d4a081e8bc00f2feaad6bae75";
 const lf = (s: string): string => s.replace(/\r\n/g, "\n");
 
 describe("agent guide", () => {

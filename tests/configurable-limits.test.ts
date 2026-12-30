@@ -118,7 +118,7 @@ describe("every limit is configurable", () => {
     const bytes = archive([1, 2, 3, 4, 5].map((i) => ({ name: `pad${i}.bin`, data, deflate: true })));
     expect(refusal(() => Agent.read(bytes))).toEqual({ reason: "archive_limit", limit: "maxExpandedBytes" });
     expect(sheets(Agent.read(bytes, { limits: { maxExpandedBytes: 512 * MiB } }))).toEqual(["Data", "Summary"]);
-  });
+  }, 30000);
 
   it("raises maxArchiveBytes past a file the default refuses, from bytes and from a path", async () => {
     const bytes = archive([

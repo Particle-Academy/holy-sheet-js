@@ -4,6 +4,7 @@ import type { CellFormat } from "../workbook/cell-format";
 import type { CellPrimitive } from "../schema/types";
 import { MergedRegion } from "../workbook/merged-region";
 import { Sheet, type PrintSetup } from "../workbook/sheet";
+import { parseDataValidations } from "./data-validations-parser";
 import type { ReadLimits } from "./read-limits";
 import { renderSi } from "./shared-strings-parser";
 import { at, el, els, parseXml, type XmlNode } from "./xml";
@@ -17,6 +18,10 @@ export const WorksheetParser = {
     comments: Record<string, CellComment> = {},
     sharedStrings: string[] = [],
     limits: ReadLimits | null = null,
+    /** Every sheet being read, and what each name means here: what a list may point at. */
+    sheetNames: string[] = [name],
+    definedNames: ReadonlyMap<string, string> = new Map(),
+    date1904 = false,
   ): Sheet {
     // Counted while streaming, BEFORE the parse builds the tree: a limit checked
     // on the parsed part would come after the memory was spent.
@@ -29,7 +34,8 @@ export const WorksheetParser = {
     const columnWidths = parseColumnWidths(xml);
     const [frozenRows, frozenCols] = parseFrozen(xml);
 
-    return new Sheet(name, cells, merges, columnWidths, frozenRows, frozenCols, parseRowHeights(xml), parsePrint(xml));
+    return new Sheet(name, cells, merges, columnWidths, frozenRows, frozenCols, parseRowHeights(xml), parsePrint(xml), [],
+      parseDataValidations(xml, name, sheetNames, definedNames, date1904, limits));
   },
 };
 

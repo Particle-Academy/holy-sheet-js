@@ -52,9 +52,15 @@ export interface CellFormatInput {
   currency?: string;
   /**
    * A raw Excel number-format code (at most 255 bytes), used when there is no
-   * `displayFormat`. `read()` returns it for a format no `displayFormat` describes.
+   * `displayFormat`, or as the layout of a date beside one (`dd/mm/yyyy`).
+   * `read()` returns it for a format no `displayFormat` describes.
    */
   formatCode?: string;
+  /**
+   * A date in the layout of whoever opens the file: Excel's built-in format 14
+   * (with `displayFormat: "date"`) or 22 (with `"datetime"`).
+   */
+  builtinFormat?: number;
 }
 
 /** A border line style. `thin` is the default, and a bare colour means it. */

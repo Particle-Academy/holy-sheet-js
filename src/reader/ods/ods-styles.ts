@@ -1,6 +1,7 @@
 import { CellFormat } from "../../workbook/cell-format";
 import type { DisplayFormat } from "../../schema/types";
 import { NumFmtParser, SHARED_SIGNS } from "../format/num-fmt-parser";
+import { DATE_CODES } from "../../writer/format/num-fmt-builder";
 import { utf8Length } from "../../util";
 import type { XmlNode } from "../xml";
 import { NS, asciiLower, attr, child, childrenIn, ownText, phpInt, phpIsNumeric, phpTrim } from "./ns";
@@ -11,6 +12,7 @@ interface DataFormat {
   currency?: string;
   /** The code that shows a currency whose sign names no currency. */
   formatCode?: string;
+  builtinFormat?: number;
 }
 
 /**
@@ -79,10 +81,10 @@ export class OdsStyles {
     // The value type says what the value IS; the data style only says how it is shown.
     switch (valueType) {
       case "date":
-        data = { displayFormat: display === "date" || display === "datetime" ? display : dateHasTime ? "datetime" : "date" };
+        if (display !== "date" && display !== "datetime") data = { displayFormat: dateHasTime ? "datetime" : "date" };
         break;
       case "time":
-        data = { displayFormat: "datetime" };
+        if (display !== "datetime") data = { displayFormat: "datetime" };
         break;
       case "percentage":
         if (display !== "percentage" && !data?.formatCode?.includes("%")) {
@@ -115,6 +117,7 @@ export class OdsStyles {
       borderLeft: p.borderLeft,
       currency: data?.currency ?? null,
       formatCode: data?.formatCode ?? null,
+      builtinFormat: data?.builtinFormat ?? null,
     });
 
     return format.isEmpty() ? null : format;
@@ -247,9 +250,9 @@ export class OdsStyles {
         return { displayFormat: "number", decimals: decimals ?? 0 };
       }
       case "date-style":
-        return ["hours", "minutes", "seconds", "am-pm"].some(has) ? { displayFormat: "datetime" } : { displayFormat: "date" };
+        return dateFormat(el, ["hours", "minutes", "seconds", "am-pm"].some(has) ? "datetime" : "date");
       case "time-style":
-        return { displayFormat: "datetime" };
+        return dateFormat(el, "datetime");
       case "text-style":
         return { displayFormat: "text" };
       default: // boolean-style, and anything newer than this reader
@@ -284,6 +287,72 @@ export class OdsStyles {
     const code = codes.join(";");
     return utf8Length(code) <= 255 ? { formatCode: code, decimals: positive.decimals ?? 0 } : positive;
   }
+}
+
+/** A date or time style, with its layout when that is not the writer's own. */
+function dateFormat(el: XmlNode, df: "date" | "datetime"): DataFormat {
+  const month = childrenIn(el, NS.NUMBER).find((p) => p.name === "month");
+  if (attr(el, NS.NUMBER, "automatic-order") === "true" && attr(month, NS.NUMBER, "textual") !== "true") {
+    // In the order of whoever opens the file.
+    return { displayFormat: df, builtinFormat: df === "date" ? 14 : 22 };
+  }
+  const code = dateCodeOf(el);
+  return code === null || code === DATE_CODES[df] || NumFmtParser.parse(code)?.displayFormat !== df
+    ? { displayFormat: df }
+    : { displayFormat: df, formatCode: code };
+}
+
+/** A date or time style as a number-format code; null for one no code describes (an era, a week number). */
+function dateCodeOf(el: XmlNode): string | null {
+  // Hours that go past 24 are in brackets, in the first part alone.
+  let elapsed = attr(el, NS.NUMBER, "truncate-on-overflow") === "false";
+  let code = "";
+  for (const part of childrenIn(el, NS.NUMBER)) {
+    const long = attr(part, NS.NUMBER, "style") === "long";
+    let letters: string;
+    switch (part.name) {
+      case "text": {
+        const text = ownText(part).replace(/"/g, "");
+        code += /^[-/:., ]*$/.test(text) ? text : `"${text}"`;
+        continue;
+      }
+      case "day":
+        letters = long ? "dd" : "d";
+        break;
+      case "day-of-week":
+        letters = long ? "dddd" : "ddd";
+        break;
+      case "month":
+        letters = (attr(part, NS.NUMBER, "textual") === "true" ? "mm" : "") + (long ? "mm" : "m");
+        break;
+      case "year":
+        letters = long ? "yyyy" : "yy";
+        break;
+      case "hours":
+        letters = long ? "hh" : "h";
+        break;
+      case "minutes":
+        letters = long ? "mm" : "m";
+        break;
+      case "seconds":
+        letters = long ? "ss" : "s";
+        break;
+      case "am-pm":
+        letters = "AM/PM";
+        break;
+      default:
+        return null;
+    }
+    if (elapsed && (part.name === "hours" || part.name === "minutes" || part.name === "seconds")) {
+      letters = `[${letters}]`;
+      elapsed = false;
+    }
+    code += letters;
+    // Excel shows thousandths at most.
+    const places = part.name === "seconds" ? Math.max(0, Math.min(3, phpInt(attr(part, NS.NUMBER, "decimal-places") ?? "0"))) : 0;
+    if (places > 0) code += "." + "0".repeat(places);
+  }
+  return code !== "" && utf8Length(code) <= 255 ? code : null;
 }
 
 /**

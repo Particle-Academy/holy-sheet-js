@@ -9,6 +9,7 @@ export interface ReadLimitOptions {
   maxColumns?: number;
   maxCells?: number;
   maxSharedStrings?: number;
+  maxDataValidations?: number;
 }
 
 /** What `read()` / `describe()` take as `limits`: the read limits and the archive limits. */
@@ -25,6 +26,7 @@ export const DEFAULT_READ_LIMITS: Readonly<Required<ReadLimitOptions>> = Object.
   maxColumns: 16384,
   maxCells: 20000000,
   maxSharedStrings: 20000000,
+  maxDataValidations: 100000,
 });
 
 /**
@@ -38,6 +40,7 @@ export const DEFAULT_READ_LIMITS: Readonly<Required<ReadLimitOptions>> = Object.
  */
 export class ReadLimits {
   private cells = 0;
+  private validations = 0;
   private readonly letterCache = new Map<string, number>();
 
   private constructor(
@@ -47,7 +50,7 @@ export class ReadLimits {
   ) {}
 
   /**
-   * Any of the nine limits, by name (since 2.14.0 the archive limits too).
+   * Any of the ten limits, by name (since 2.14.0 the archive limits too).
    * A read limit that is not a positive integer, or a name that is no limit,
    * is `ArchiveRefused("read_limits")`; a bad archive limit is
    * `ArchiveRefused("archive_limits")`. The message names the setting. Every
@@ -75,6 +78,12 @@ export class ReadLimits {
 
   sharedStrings(count: number): void {
     check("maxSharedStrings", this.limits.maxSharedStrings, count);
+  }
+
+  /** The ranges one more data validation covers, before a rule is built for each. */
+  dataValidations(ranges: number): void {
+    this.validations += ranges;
+    check("maxDataValidations", this.limits.maxDataValidations, this.validations);
   }
 
   /** One sheet's extent and cell count, checked in order: rows, columns, cells. */

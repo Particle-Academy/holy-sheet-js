@@ -289,6 +289,13 @@ export class Validator {
       for (const [address, cell] of Object.entries(sheet.cells as Record<string, Any>)) {
         if (isPlainObject(cell) && isPlainObject(cell.format)) {
           errors.push(...validateBorders(cell.format, `${path}.cells.${address}.format`));
+          if (Object.prototype.hasOwnProperty.call(cell.format, "builtinFormat")) {
+            const id = cell.format.builtinFormat;
+            if (id !== 14 && id !== 22) {
+              errors.push(error(`${path}.cells.${address}.format.builtinFormat`, "14 or 22", typeOf(id), id,
+                'A date in the layout of whoever opens the file: 14 with displayFormat "date", 22 with "datetime". For a layout of your own, use formatCode.'));
+            }
+          }
           if (Object.prototype.hasOwnProperty.call(cell.format, "formatCode")) {
             const code = cell.format.formatCode;
             if (typeof code !== "string" || code === "" || utf8Length(code) > 255) {

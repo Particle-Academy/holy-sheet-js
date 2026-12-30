@@ -20,7 +20,15 @@ export interface CellFormatProps {
   borderRightStyle?: string | null;
   borderBottomStyle?: string | null;
   borderLeftStyle?: string | null;
+  builtinFormat?: number | null;
 }
+
+/**
+ * Excel's built-in number formats whose layout is the reader's own, by the
+ * displayFormat they are: 5/6/2024 in one country is 06.05.2024 in another. No
+ * code says that, so the id itself is kept. Mirrors PHP `CellFormat::LOCALE_DATES`.
+ */
+export const LOCALE_DATES: Readonly<Record<number, "date" | "datetime">> = { 14: "date", 22: "datetime" };
 
 /** The line styles a border side can have. Mirrors PHP `CellFormat::BORDER_STYLES`. */
 export const BORDER_STYLES = ["thin", "medium", "thick", "dashed", "dotted", "double"] as const;
@@ -67,6 +75,8 @@ export class CellFormat {
   readonly borderRightStyle: string | null;
   readonly borderBottomStyle: string | null;
   readonly borderLeftStyle: string | null;
+  /** 14 or 22: a date in the layout of whoever opens the file (LOCALE_DATES). */
+  readonly builtinFormat: number | null;
 
   constructor(p: CellFormatProps = {}) {
     this.bold = p.bold ?? false;
@@ -87,6 +97,7 @@ export class CellFormat {
     this.borderRightStyle = p.borderRightStyle ?? null;
     this.borderBottomStyle = p.borderBottomStyle ?? null;
     this.borderLeftStyle = p.borderLeftStyle ?? null;
+    this.builtinFormat = p.builtinFormat ?? null;
   }
 
   /** Stable dedup key (JSON of ordered fields — replaces PHP md5(serialize)). */
@@ -110,6 +121,7 @@ export class CellFormat {
       this.borderRightStyle,
       this.borderBottomStyle,
       this.borderLeftStyle,
+      this.builtinFormat,
     ]);
   }
 
@@ -128,7 +140,8 @@ export class CellFormat {
       this.borderBottom === null &&
       this.borderLeft === null &&
       this.currency === null &&
-      this.formatCode === null
+      this.formatCode === null &&
+      this.builtinFormat === null
     );
   }
 
@@ -156,6 +169,7 @@ export class CellFormat {
       borderRightStyle: rightStyle,
       borderBottomStyle: bottomStyle,
       borderLeftStyle: leftStyle,
+      builtinFormat: Number.isInteger(a.builtinFormat) ? a.builtinFormat : null,
     });
   }
 
@@ -183,6 +197,7 @@ export class CellFormat {
       borderRightStyle: other.borderRight !== null ? other.borderRightStyle : this.borderRightStyle,
       borderBottomStyle: other.borderBottom !== null ? other.borderBottomStyle : this.borderBottomStyle,
       borderLeftStyle: other.borderLeft !== null ? other.borderLeftStyle : this.borderLeftStyle,
+      builtinFormat: other.displayFormat !== null ? other.builtinFormat : (other.builtinFormat ?? this.builtinFormat),
     });
   }
 }

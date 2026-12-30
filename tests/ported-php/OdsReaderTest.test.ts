@@ -141,11 +141,11 @@ describe("ods reader (ported PHP OdsReaderTest)", () => {
           borderLeft: "#334155",
         },
       });
-      same(cells.B1, { value: "1899-12-30T10:30:00Z", format: { displayFormat: "datetime" } });
+      same(cells.B1, { value: "1899-12-30T10:30:00Z", format: { displayFormat: "datetime", formatCode: "hh:mm" } });
       same(cells.C1, { value: 19.99, format: { textAlign: "right", displayFormat: "currency", decimals: 2, currency: "EUR" } });
       same(cells.D1, { value: 0.125, format: { displayFormat: "percentage", decimals: 2 } });
       same(cells.A2, { value: false });
-      same(cells.B2, { value: "1999-12-31", format: { displayFormat: "date" } });
+      same(cells.B2, { value: "1999-12-31", format: { displayFormat: "date", formatCode: "dd.mm.yyyy" } });
       same(cells.C2, { value: "a\tb\nc", comment: { text: "First note paragraph\nSecond note paragraph" } });
       same(cells.D2, { value: 1500 });
       same(schema.meta, { creator: "Holy Sheet native ODS fixture", created: "2026-09-13T08:15:00Z" });

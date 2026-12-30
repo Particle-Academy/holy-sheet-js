@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Agent, unzipSync } from "../src";
+import { odsPackage } from "./ods-fixtures";
 
 /**
  * A date cell keeps the whole value the file has. The time of day of a number
@@ -19,7 +20,7 @@ if (!existsSync(FILE)) {
 }
 
 type Any = any; // eslint-disable-line @typescript-eslint/no-explicit-any
-const { cases: CASES, results: RESULTS }: { cases: Any[]; results: Any[] } = JSON.parse(readFileSync(FILE, "utf8"));
+const { cases: CASES, results: RESULTS, ods: ODS }: { cases: Any[]; results: Any[]; ods: Any[] } = JSON.parse(readFileSync(FILE, "utf8"));
 
 const write = (cell: Any): Uint8Array => Agent.toBytes({ sheets: [{ name: "S", cells: { A1: cell } }] } as Any);
 const a1 = (read: Any): Any => read.sheets[0].cells.A1;
@@ -38,7 +39,7 @@ describe("a date cell keeps the whole value the file has", () => {
 
   it.each(CASES.map((c) => [c.what, c] as const))("%s", (_what, c) => {
     const read: Any = Agent.read(write({ value: c.write, format: { formatCode: c.code } }));
-    expect(a1(read)).toEqual({ value: c.read, format: { displayFormat: c.displayFormat } });
+    expect(a1(read)).toEqual({ value: c.read, format: c.format });
     expect(Agent.validate(read)).toEqual([]);
 
     const again = Agent.toBytes(read);
@@ -53,5 +54,31 @@ describe("a date cell keeps the whole value the file has", () => {
     const read: Any = Agent.read(write({ value: null, formula: "B1", computedValue: c.write, format: { formatCode: c.code } }));
     expect(a1(read).computedValue).toEqual(c.read);
     expect((Agent.read(Agent.toBytes(read)) as Any).sheets).toEqual(read.sheets);
+  });
+
+  it.each(ODS.map((c) => [c.what, c] as const))(".ods: %s", (_what, c) => {
+    const read: Any = Agent.read(
+      odsPackage(
+        `<table:table table:name="S"><table:table-row><table:table-cell table:style-name="ce1" ${c.attrs}><text:p>x</text:p></table:table-cell></table:table-row></table:table>`,
+        `${c.style}<style:style style:name="ce1" style:family="table-cell" style:data-style-name="N1"/>`,
+      ),
+    );
+    expect(a1(read)).toEqual({ value: c.read, format: c.format });
+    expect(Agent.validate(read)).toEqual([]);
+    // Saved as xlsx it says the same thing.
+    expect(a1(Agent.read(Agent.toBytes(read)))).toEqual(a1(read));
+  });
+
+  it("writes a date in the reader's own layout as Excel's own format", () => {
+    const styles = new TextDecoder().decode(
+      unzipSync(write({ value: "2024-05-05", format: { displayFormat: "date", builtinFormat: 14 } }))["xl/styles.xml"]!,
+    );
+    expect(styles).toContain('<xf numFmtId="14"');
+    expect(styles).not.toContain("<numFmt ");
+  });
+
+  it.each([3, "14", null, true])("refuses the builtinFormat %j", (id) => {
+    const errors = Agent.validate({ sheets: [{ name: "S", cells: { A1: { value: 1, format: { builtinFormat: id } } } }] } as Any);
+    expect(errors.map((e) => e.path)).toEqual(["sheets[0].cells.A1.format.builtinFormat"]);
   });
 });

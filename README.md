@@ -89,7 +89,8 @@ const rows = Agent.rows(schema.sheets[0]);
 
 A read is bounded by what the file expands into, not only its bytes:
 `maxRows` (default 1,048,576, per sheet), `maxColumns` (16,384, per sheet),
-`maxCells` (20,000,000, the workbook) and `maxSharedStrings` (20,000,000).
+`maxCells` (20,000,000, the workbook), `maxSharedStrings` (20,000,000) and
+`maxDataValidations` (100,000, the workbook, every range a rule covers).
 Each is checked before what it counts is built. Override any with a positive
 integer (`DEFAULT_READ_LIMITS` holds the defaults); anything else is
 `ArchiveRefused` with reason `read_limits`.
@@ -118,7 +119,8 @@ Every limit a read enforces is a setting (2.14+), in `read()` and
 `describe()`'s `limits`: `maxArchiveBytes` (default 64 MiB), `maxEntries`
 (16,384), `maxPartBytes` (64 MiB), `maxExpandedBytes` (256 MiB),
 `maxCompressionRatio` (1,000), `maxRows` (1,048,576), `maxColumns` (16,384),
-`maxCells` (20,000,000), `maxSharedStrings` (20,000,000).
+`maxCells` (20,000,000), `maxSharedStrings` (20,000,000),
+`maxDataValidations` (100,000).
 `DEFAULT_ARCHIVE_LIMITS` and `DEFAULT_READ_LIMITS` hold the defaults.
 
 ```ts
@@ -241,8 +243,10 @@ takes `operator` (default `between`): `between` / `notBetween` take `min` and
 `max`, the rest take `value`. Optional: `allowBlank` (default true),
 `showDropdown` (lists, default true), `prompt: {title, text}`,
 `error: {style: "stop" | "warning" | "information", title, text}`. The written
-part is byte-identical to the PHP package's. The reader does not return
-validations yet.
+part is byte-identical to the PHP package's. `read()`
+returns them the same way, one rule per range, from an
+`.xlsx`. What the schema cannot say (a custom formula, a time, a computed list) is
+left out.
 
 ### Excel and LibreOffice templates (.xltx, .ots)
 

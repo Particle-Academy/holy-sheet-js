@@ -1,6 +1,6 @@
-import type { CellFormat } from "../workbook/cell-format";
+import { LOCALE_DATES, type CellFormat } from "../workbook/cell-format";
 import { xmlEscape } from "../xml";
-import { NumFmtBuilder } from "./format/num-fmt-builder";
+import { DATE_CODES, NumFmtBuilder } from "./format/num-fmt-builder";
 
 interface Xf {
   fontId: number;
@@ -124,6 +124,11 @@ export class StylesRegistry {
       code = f.formatCode;
     }
     if (code === null) return 0;
+    // A date in the reader's own layout has a number, and no code of its own.
+    const df = f.displayFormat;
+    if ((df === "date" || df === "datetime") && f.builtinFormat !== null && code === DATE_CODES[df] && LOCALE_DATES[f.builtinFormat] === df) {
+      return f.builtinFormat;
+    }
     const existing = this.numFmtIndex.get(code);
     if (existing !== undefined) return existing;
     const id = this.nextNumFmtId++;
