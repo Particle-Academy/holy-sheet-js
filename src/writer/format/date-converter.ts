@@ -3,6 +3,8 @@
  * Excel epoch is anchored to 1899-12-30 (accommodating the legacy 1900 leap-year bug).
  */
 
+import { isNumericString } from "../../util";
+
 function parseToUtcMs(value: string): number | null {
   const s = value.trim();
   if (s === "") return null;
@@ -21,11 +23,24 @@ function parseToUtcMs(value: string): number | null {
     }
     return ms;
   }
+  // `Date.parse` finds a date in almost any text with a number: "Room 12" is
+  // December 2001. Only what is laid out as a date gets that far.
+  if (!/^(\d|sun|mon|tue|wed|thu|fri|sat|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)/i.test(s) || !/\d{4}/.test(s)) {
+    return null;
+  }
   const fallback = Date.parse(s);
   return Number.isNaN(fallback) ? null : fallback;
 }
 
 export const DateConverter = {
+  /**
+   * Whether a date cell's value is a date to convert. Text that is not one
+   * (`"TBD"`, `"007"`) is text the cell holds: as a serial it would be day zero.
+   */
+  isDate(value: unknown): value is string | Date {
+    return value instanceof Date || (typeof value === "string" && !isNumericString(value.trim()) && parseToUtcMs(value) !== null);
+  },
+
   toSerial(value: string | Date, includeTime = false): number {
     const ts = value instanceof Date ? value.getTime() : parseToUtcMs(value);
     if (ts === null) return 0;

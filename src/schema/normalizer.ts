@@ -388,10 +388,10 @@ export class Normalizer {
     if (value === null || value === undefined) return null;
 
     const df = format?.displayFormat;
-    if (df === "date" || df === "datetime") {
-      if (value instanceof Date || (typeof value === "string" && value.trim() !== "")) {
-        return DateConverter.toSerial(value, df === "datetime");
-      }
+    if ((df === "date" || df === "datetime") && DateConverter.isDate(value)) {
+      // With its time of day, under `date` too: that format shows the day and
+      // says nothing about the rest of the value.
+      return DateConverter.toSerial(value, true);
     }
 
     if (explicit && typeof value === "string") {
@@ -551,8 +551,8 @@ export function columnCode(columnDef: Any): string | null {
  */
 function coerceCached(cached: Any, format: CellFormat | null): CellPrimitive {
   const df = format?.displayFormat;
-  if ((df === "date" || df === "datetime") && (cached instanceof Date || (typeof cached === "string" && cached.trim() !== ""))) {
-    return DateConverter.toSerial(cached, df === "datetime");
+  if ((df === "date" || df === "datetime") && DateConverter.isDate(cached)) {
+    return DateConverter.toSerial(cached, true);
   }
   return cached as CellPrimitive;
 }

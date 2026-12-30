@@ -1,4 +1,3 @@
-import { isNumericString } from "../util";
 import type { Cell } from "../workbook/cell";
 import type { CellComment } from "../workbook/cell-comment";
 import type { CellFormat } from "../workbook/cell-format";
@@ -102,9 +101,9 @@ function dateOrValue<T>(value: T, format: CellFormat | null, date1904: boolean):
   if (
     format !== null &&
     (format.displayFormat === "date" || format.displayFormat === "datetime") &&
-    isNumericString(value as never)
+    typeof value === "number"
   ) {
-    return DateInverter.toIso(Number(value), format.displayFormat === "datetime", date1904);
+    return DateInverter.valueOf(value, format.displayFormat === "datetime", date1904) ?? value;
   }
   return value;
 }

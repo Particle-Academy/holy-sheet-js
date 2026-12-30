@@ -229,8 +229,10 @@ function scan(code: string): { bare: string; signs: [string, string | null][] } 
     if (ch === '"' || ch === "[") {
       const end = code.indexOf(ch === '"' ? '"' : "]", i + 1);
       if (end === -1) break;
-      if (first) {
-        const text = code.slice(i + 1, end);
+      const text = code.slice(i + 1, end);
+      if (ch === "[" && /^(h+|m+|s+)$/i.test(text)) {
+        bare += text; // elapsed time, `[h]:mm`
+      } else if (first) {
         if (ch === '"') {
           signs.push([text, null]);
         } else if (text.startsWith("$")) {

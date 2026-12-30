@@ -197,7 +197,7 @@ export class OdsReader {
         let value = read.value;
         if (read.seconds !== null) {
           // A date or time value always has a date or datetime format by now.
-          value = isoFromSeconds(read.seconds, format?.displayFormat !== "date");
+          value = isoFromSeconds(read.seconds, format?.displayFormat !== "date" || read.seconds % 86400 !== 0);
         }
         state.cells.set(address, new Cell(address, value, read.formula, format, read.comment, read.cached));
       }

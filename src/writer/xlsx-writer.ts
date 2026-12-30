@@ -304,8 +304,20 @@ export class XlsxWriter {
       // Already canonical (no leading "="): Cell.canonicalFormula().
       const f = this.escape(cell.formula);
       const cached = cell.cachedValue ?? cell.value;
-      const v = cached !== null ? `<v>${this.escape(String(cached))}</v>` : "";
-      return `<c r="${ref}"${sAttr}><f>${f}</f>${v}</c>`;
+      // A result says its type. Without `t` it is a number, and `<v>abc</v>` in
+      // a numeric cell is a file Excel offers to repair.
+      let t = "";
+      let v = "";
+      if (typeof cached === "boolean") {
+        t = ' t="b"';
+        v = `<v>${cached ? "1" : "0"}</v>`;
+      } else if (typeof cached === "string") {
+        t = ERRORS.includes(cached) ? ' t="e"' : ' t="str"';
+        v = `<v>${this.escape(cached)}</v>`;
+      } else if (cached !== null) {
+        v = `<v>${numberText(cached)}</v>`;
+      }
+      return `<c r="${ref}"${sAttr}${t}><f>${f}</f>${v}</c>`;
     }
 
     if (type === "inlineStr") {
@@ -322,25 +334,7 @@ export class XlsxWriter {
       return `<c r="${ref}"${sAttr}/>`;
     }
 
-    let v: string;
-    if (typeof cell.value === "number") {
-      // This mirrors PHP's `is_float($v) ? number_format(...) : (string) $v`,
-      // but the mirror leaks: a PHP int never stringifies exponentially, while
-      // in JS an INTEGER-VALUED double does above 1e21 — `String(1e21)` is
-      // "1e+21" and `String(1e300)` is "1e+300". Both are integers by
-      // `Number.isInteger`, so they took the String() branch and went into the
-      // sheet as `<v>1e+21</v>`, which is not valid cell content.
-      //
-      // formatFloat handles that range exactly (via BigInt) and also maps
-      // NaN/Infinity — neither of which is an integer — to 0.
-      v =
-        Number.isInteger(cell.value) && Math.abs(cell.value) < 1e21
-          ? String(cell.value)
-          : formatFloat(cell.value);
-    } else {
-      v = String(cell.value);
-    }
-    if (v === "") v = "0";
+    const v = typeof cell.value === "number" ? numberText(cell.value) : String(cell.value) || "0";
     return `<c r="${ref}"${sAttr}><v>${v}</v></c>`;
   }
 
@@ -443,4 +437,22 @@ export class XlsxWriter {
 /** PHP gmdate('Y-m-d\TH:i:s\Z') — current UTC time, seconds precision. */
 function gmDateZ(): string {
   return new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
+}
+
+/** The error values a spreadsheet stores as errors rather than text. */
+const ERRORS = ["#NULL!", "#DIV/0!", "#VALUE!", "#REF!", "#NAME?", "#NUM!", "#N/A"];
+
+/**
+ * A number as the text of its `<v>`. This mirrors PHP's
+ * `is_float($v) ? number_format(...) : (string) $v`, but the mirror leaks: a PHP
+ * int never stringifies exponentially, while in JS an INTEGER-VALUED double does
+ * above 1e21 — `String(1e21)` is "1e+21" and `String(1e300)` is "1e+300". Both
+ * are integers by `Number.isInteger`, so they took the String() branch and went
+ * into the sheet as `<v>1e+21</v>`, which is not valid cell content.
+ *
+ * formatFloat handles that range exactly (via BigInt) and also maps NaN/Infinity
+ * — neither of which is an integer — to 0.
+ */
+function numberText(value: number): string {
+  return Number.isInteger(value) && Math.abs(value) < 1e21 ? String(value) : formatFloat(value);
 }
