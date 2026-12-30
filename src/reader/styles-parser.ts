@@ -42,9 +42,8 @@ export const StylesParser = {
       const font = fonts[fontId] ?? null;
       const fill = fills[fillId] ?? null;
       const border = borders[borderId] ?? null;
-      const customCode = numFmts[numFmtId];
-      const numFmtParsed =
-        customCode !== undefined ? NumFmtParser.parse(customCode) : NumFmtParser.parseBuiltin(numFmtId);
+      const customCode = numFmts[numFmtId] ?? NumFmtParser.builtin(numFmtId);
+      const numFmtParsed = customCode !== undefined ? NumFmtParser.parse(customCode) : null;
       // A code no displayFormat describes is kept verbatim, so it is reported
       // (and written back) rather than silently lost.
       const foreign = numFmtParsed === null && customCode !== undefined && isForeignCode(customCode) ? customCode : null;

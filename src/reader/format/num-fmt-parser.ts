@@ -24,6 +24,12 @@ const BUILTIN: Record<number, string> = {
   2: "0.00",
   3: "#,##0",
   4: "#,##0.00",
+  // 5 to 8, 42 and 44 are the currency of whoever opens the file, which the file
+  // does not name. They read as the numbers they are.
+  5: "#,##0",
+  6: "#,##0",
+  7: "#,##0.00",
+  8: "#,##0.00",
   9: "0%",
   10: "0.00%",
   11: "0.00E+00",
@@ -42,6 +48,10 @@ const BUILTIN: Record<number, string> = {
   38: "#,##0 ;[Red](#,##0)",
   39: "#,##0.00;(#,##0.00)",
   40: "#,##0.00;[Red](#,##0.00)",
+  41: "#,##0",
+  42: "#,##0",
+  43: "#,##0.00",
+  44: "#,##0.00",
   45: "mm:ss",
   46: "[h]:mm:ss",
   47: "mmss.0",
@@ -107,30 +117,14 @@ export const SHARED_SIGNS: readonly string[] = ["$", "£", "¥"];
 
 export const NumFmtParser = {
   parse(formatCode: string | null): NumFmtParsed | null {
-    if (formatCode === null) return null;
-    const code = formatCode;
+    const parsed = describe(formatCode);
+    // `decimals` goes to 10. A code with more is kept as it is.
+    return (parsed?.decimals ?? 0) > 10 ? null : parsed;
+  },
 
-    if (code === "" || code === "General" || code === "@") {
-      return { displayFormat: code === "@" ? "text" : "auto" };
-    }
-
-    if (looksLikeDate(code)) {
-      return { displayFormat: hasTimeComponent(code) ? "datetime" : "date" };
-    }
-
-    // Not a "%" that is text or padding: `"5% "0` is a plain number.
-    if (scan(code).bare.includes("%")) {
-      return { displayFormat: "percentage", decimals: decimalsAfter(code) };
-    }
-
-    const currency = writtenCurrency(code);
-    if (currency !== null) return { displayFormat: "currency", decimals: decimalsAfter(code), currency };
-
-    if (/^#?,?#?#?0(\.0+)?$/.test(code.split(";")[0]!)) {
-      return { displayFormat: "number", decimals: decimalsAfter(code) };
-    }
-
-    return null;
+  /** The code of a built-in number format, or undefined for an id that has none. */
+  builtin(id: number): string | undefined {
+    return BUILTIN[id];
   },
 
   parseBuiltin(id: number): NumFmtParsed | null {
@@ -172,6 +166,33 @@ export const NumFmtParser = {
     return known !== undefined && known[1].includes(sign) ? known[0] : null;
   },
 };
+
+function describe(formatCode: string | null): NumFmtParsed | null {
+  if (formatCode === null) return null;
+  const code = formatCode;
+
+  if (code === "" || code === "General" || code === "@") {
+    return { displayFormat: code === "@" ? "text" : "auto" };
+  }
+
+  if (looksLikeDate(code)) {
+    return { displayFormat: hasTimeComponent(code) ? "datetime" : "date" };
+  }
+
+  // Not a "%" that is text or padding: `"5% "0` is a plain number.
+  if (scan(code).bare.includes("%")) {
+    return { displayFormat: "percentage", decimals: decimalsAfter(code) };
+  }
+
+  const currency = writtenCurrency(code);
+  if (currency !== null) return { displayFormat: "currency", decimals: decimalsAfter(code), currency };
+
+  if (/^#?,?#?#?0(\.0+)?$/.test(code.split(";")[0]!)) {
+    return { displayFormat: "number", decimals: decimalsAfter(code) };
+  }
+
+  return null;
+}
 
 function stripZeros(s: string): string {
   let i = 0;

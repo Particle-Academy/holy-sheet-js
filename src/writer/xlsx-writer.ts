@@ -454,5 +454,13 @@ const ERRORS = ["#NULL!", "#DIV/0!", "#VALUE!", "#REF!", "#NAME?", "#NUM!", "#N/
  * — neither of which is an integer — to 0.
  */
 function numberText(value: number): string {
-  return Number.isInteger(value) && Math.abs(value) < 1e21 ? String(value) : formatFloat(value);
+  if (Number.isInteger(value) && Math.abs(value) < 1e21) return String(value);
+  const text = formatFloat(value);
+  // 14 places are not enough for a number close to zero: 1.5e-20 was written as
+  // 0. Such a number is written with an exponent.
+  if (Number.isFinite(value) && Math.abs(Number(text) - value) > Math.abs(value) * 1e-12) {
+    const [digits, exponent] = value.toExponential(14).split("e");
+    return `${digits!.replace(/\.?0+$/, "")}E${Number(exponent)}`;
+  }
+  return text;
 }

@@ -213,7 +213,8 @@ export class OdsStyles {
     let decimals: number | null = null;
     if (number) {
       const places = attr(number, NS.NUMBER, "decimal-places") ?? attr(number, NS.NUMBER, "min-decimal-places");
-      decimals = places !== undefined ? phpInt(places) : null;
+      // Bounded: the writer writes one zero for each.
+      decimals = places !== undefined ? Math.max(0, Math.min(10, phpInt(places))) : null;
     }
 
     switch (el.name) {
