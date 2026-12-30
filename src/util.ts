@@ -109,13 +109,22 @@ export function isPlainObject(value: unknown): value is Record<string, any> {
  * read for eight seconds.
  */
 export function phpTrim(s: string): string {
-  let start = 0;
-  let end = s.length;
-  while (start < end && isPhpSpace(s.charCodeAt(start))) start++;
-  while (end > start && isPhpSpace(s.charCodeAt(end - 1))) end--;
-  return s.slice(start, end);
+  return trimWhere(s, (code) => isXmlSpace(code) || code === 11 || code === 0);
 }
 
-function isPhpSpace(code: number): boolean {
-  return code === 32 || (code >= 9 && code <= 11) || code === 13 || code === 0;
+/** XML white space only: space, tab, LF and CR. */
+export function xmlTrim(s: string): string {
+  return trimWhere(s, isXmlSpace);
+}
+
+function isXmlSpace(code: number): boolean {
+  return code === 32 || code === 9 || code === 10 || code === 13;
+}
+
+function trimWhere(s: string, space: (code: number) => boolean): string {
+  let start = 0;
+  let end = s.length;
+  while (start < end && space(s.charCodeAt(start))) start++;
+  while (end > start && space(s.charCodeAt(end - 1))) end--;
+  return s.slice(start, end);
 }

@@ -175,8 +175,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Security
 
 - **A crafted workbook could hold a read for a long time.** A cell address, a
-  currency sign or a date with tens of thousands of spaces before its last
-  character took time that grew with the square of their number: 80 KB took eight
+  defined name, a dropdown rule, a currency sign or a date with tens of thousands
+  of spaces before its last character took time that grew with the square of their number: 80 KB took eight
   seconds. So did a value with as many zeros after its decimal point, when column
   types are worked out. Each is one pass over the text now. Every version up to
   2.15.0 is affected. Nothing to do beyond upgrading.

@@ -2,6 +2,7 @@ import type { CellComment } from "../workbook/cell-comment";
 import type { NormalizedChart, Sheet } from "../workbook/sheet";
 import { ChartParser } from "./chart-parser";
 import { Workbook } from "../workbook/workbook";
+import { xmlTrim } from "../util";
 import { unzipSync } from "../zip";
 import { filesView, sourceKind } from "../zip/office-template";
 import { MissingPartException, SheetNotFoundException } from "../exceptions";
@@ -172,7 +173,7 @@ function namesBySheet(workbook: XmlNode): Map<number | null, Map<string, string>
     const names = out.get(key) ?? new Map<string, string>();
     out.set(key, names);
     const name = lower(at(dn, "name") ?? "");
-    if (!names.has(name)) names.set(name, dn.text.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, ""));
+    if (!names.has(name)) names.set(name, xmlTrim(dn.text));
   }
   return out;
 }
@@ -189,7 +190,7 @@ function activeSheet(workbook: XmlNode, positions: number[], lastPosition: numbe
   const view = els(el(workbook, "bookViews"), "workbookView")[0];
   if (view !== undefined) {
     // xsd:unsignedInt collapses whitespace; only the four XML spaces, as PHP's trim set.
-    const raw = (at(view, "activeTab") ?? "").replace(/^[ \t\n\r]+|[ \t\n\r]+$/g, "");
+    const raw = xmlTrim(at(view, "activeTab") ?? "");
     if (/^[0-9]+$/.test(raw)) {
       // A digit string past any integer becomes a huge number, and the clamp
       // takes it to the last sheet, as PHP's saturating cast does.

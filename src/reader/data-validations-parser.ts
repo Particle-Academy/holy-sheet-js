@@ -1,4 +1,5 @@
 import { DataValidations, DV_OPERATORS, DV_STYLES, DV_TYPES, operand, sourceFormula, type NormalizedValidation } from "../schema/data-validations";
+import { xmlTrim } from "../util";
 import { CellAddress } from "../workbook/cell-address";
 import { ChartRange } from "../workbook/chart-range";
 import { DateInverter } from "./format/date-inverter";
@@ -194,7 +195,7 @@ function bound(formula: string, type: string, date1904: boolean): string | null 
 /** A formula's text: `<formula1>`, or the `<xm:f>` inside it in the extension. */
 function formulaOf(node: XmlNode, name: string): string {
   const formula = el(node, name);
-  return (el(formula, "f") ?? formula)?.text.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, "") ?? "";
+  return xmlTrim((el(formula, "f") ?? formula)?.text ?? "");
 }
 
 /** A message, or "" when it is longer (in characters) than the program itself allows. */
