@@ -50,10 +50,7 @@ export function ownText(node: XmlNode | null | undefined): string {
 // JavaScript versions would agree on every fixture and disagree on the first
 // file with a narrow no-break space in a currency format.
 
-/** PHP `trim()`: space, tab, LF, CR, NUL and vertical tab only. */
-export function phpTrim(s: string): string {
-  return s.replace(/^[ \t\n\r\0\x0B]+|[ \t\n\r\0\x0B]+$/g, "");
-}
+export { phpTrim } from "../../util";
 
 /** PHP 8 `strtolower()`: ASCII letters only. */
 export function asciiLower(s: string): string {

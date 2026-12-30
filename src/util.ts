@@ -101,3 +101,21 @@ export function typeOf(value: unknown): string {
 export function isPlainObject(value: unknown): value is Record<string, any> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
+
+/**
+ * PHP `trim()`: space, tab, LF, CR, NUL and vertical tab only, never Unicode
+ * whitespace. A loop and not a pattern: `[...]+$` starts again at every
+ * character of a long run of spaces, so 80 KB of them in a cell address held a
+ * read for eight seconds.
+ */
+export function phpTrim(s: string): string {
+  let start = 0;
+  let end = s.length;
+  while (start < end && isPhpSpace(s.charCodeAt(start))) start++;
+  while (end > start && isPhpSpace(s.charCodeAt(end - 1))) end--;
+  return s.slice(start, end);
+}
+
+function isPhpSpace(code: number): boolean {
+  return code === 32 || (code >= 9 && code <= 11) || code === 13 || code === 0;
+}

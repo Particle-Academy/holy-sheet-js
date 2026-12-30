@@ -1,3 +1,4 @@
+import { phpTrim } from "../util";
 import { CellAddress } from "../workbook/cell-address";
 
 /**
@@ -72,10 +73,7 @@ export function phpString(value: unknown): string {
   return String(value);
 }
 
-/** PHP `trim` with its default set: space, tab, LF, CR, NUL and vertical tab. Not `String#trim`, which strips NBSP and more. */
-export function phpTrim(value: string): string {
-  return value.replace(/^[ \t\n\r\x00\x0B]+|[ \t\n\r\x00\x0B]+$/g, "");
-}
+export { phpTrim };
 
 /**
  * PHP `SheetReducer::integer()`: an int, or a string of digits (`ctype_digit`);

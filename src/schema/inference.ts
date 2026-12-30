@@ -100,8 +100,10 @@ function detectDecimals(sample: unknown[]): number | null {
     const s = typeof v === "string" ? v : String(v);
     if (s.includes(".")) {
       sawFloat = true;
-      const frac = (s.split(".", 2)[1] ?? "").replace(/0+$/, "");
-      if (frac.length > max) max = frac.length;
+      const frac = s.split(".", 2)[1] ?? "";
+      let digits = frac.length;
+      while (digits > 0 && frac[digits - 1] === "0") digits--;
+      if (digits > max) max = digits;
     }
   }
   if (!sawFloat) return 0;

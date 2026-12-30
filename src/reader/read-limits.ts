@@ -1,4 +1,5 @@
 import { ArchiveRefused, ReadLimitExceeded, type ReadLimitName } from "../exceptions";
+import { phpTrim } from "../util";
 import { CellAddress } from "../workbook/cell-address";
 import { DEFAULT_ARCHIVE_LIMITS, resolveArchiveLimits, type ArchiveLimits } from "../zip/source-archive";
 import { scanXml } from "./xml";
@@ -168,24 +169,19 @@ function check(limit: ReadLimitName, max: number, actual: number): void {
   if (actual > max) throw new ReadLimitExceeded(limit, max, actual);
 }
 
-/** PHP's trim() set: space, tab, LF, CR, NUL, vertical tab. Never Unicode whitespace. */
-function phpTrimAscii(s: string): string {
-  return s.replace(/^[ \t\n\r\0\x0B]+|[ \t\n\r\0\x0B]+$/g, "");
-}
-
 /**
  * `[column index, row]` of an A1 address, or null. Mirrors PHP
  * `ReadLimits::address`: trimmed with trim()'s set, upper-cased ASCII only, at
  * most seven letters and fifteen digits so the numbers stay exact.
  */
 export function readAddress(address: string): [number, number] | null {
-  const m = /^([A-Z]{1,7})([0-9]{1,15})$/.exec(phpTrimAscii(address).replace(/[a-z]/g, (ch) => ch.toUpperCase()));
+  const m = /^([A-Z]{1,7})([0-9]{1,15})$/.exec(phpTrim(address).replace(/[a-z]/g, (ch) => ch.toUpperCase()));
   return m ? [CellAddress.index(m[1]!), Number(m[2])] : null;
 }
 
 /** A row or column number from an attribute; mirrors PHP `ReadLimits::number`. */
 function attrNumber(value: string | undefined): number {
-  const v = phpTrimAscii(value ?? "");
+  const v = phpTrim(value ?? "");
   if (!/^[0-9]+$/.test(v)) return 0;
   return v.replace(/^0+/, "").length > 15 ? 1e15 : Number(v);
 }
