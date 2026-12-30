@@ -40,10 +40,13 @@ function percentFormat(decimals: number | null): string {
 }
 
 function currencyFormat(currency: string | null, decimals: number | null): string {
-  const symbol = currencySymbol(currency ?? "USD");
+  const iso = currency ?? "USD";
+  // Yuan and yen share a sign. The locale beside it is what lets a reader tell
+  // them apart; both show as "¥".
+  const symbol = iso.toUpperCase() === "CNY" ? "[$¥-804]" : `"${currencySymbol(iso)}"`;
   const d = decimals ?? 2;
   const body = d <= 0 ? "#,##0" : "#,##0." + "0".repeat(d);
-  return `"${symbol}"${body};-"${symbol}"${body}`;
+  return `${symbol}${body};-${symbol}${body}`;
 }
 
 function currencySymbol(iso: string): string {
@@ -55,8 +58,6 @@ function currencySymbol(iso: string): string {
     case "GBP":
       return "£";
     case "JPY":
-      return "¥";
-    case "CNY":
       return "¥";
     case "INR":
       return "₹";

@@ -1,14 +1,28 @@
 import { CellFormat } from "../../workbook/cell-format";
 import type { DisplayFormat } from "../../schema/types";
-import { SYMBOL_TO_ISO } from "../format/num-fmt-parser";
+import { NumFmtParser, SHARED_SIGNS } from "../format/num-fmt-parser";
+import { utf8Length } from "../../util";
 import type { XmlNode } from "../xml";
 import { NS, asciiLower, attr, child, childrenIn, ownText, phpInt, phpIsNumeric, phpTrim } from "./ns";
 
 interface DataFormat {
-  displayFormat: DisplayFormat;
+  displayFormat?: DisplayFormat;
   decimals?: number;
   currency?: string;
+  /** The code that shows a currency whose sign names no currency. */
+  formatCode?: string;
 }
+
+/**
+ * `number:country` on a currency sign -> the LCID NumFmtParser.isoOf() knows the
+ * country's sign by. Any other country is "", which settles no shared sign: `$`
+ * with country AR is not US dollars.
+ */
+const COUNTRY_LOCALES: ReadonlyMap<string, string> = new Map([
+  ["US", "409"], ["NZ", "1409"], ["AU", "C09"], ["CA", "1009"], ["SG", "1004"], ["HK", "C04"],
+  ["TW", "404"], ["MX", "80A"], ["GB", "809"], ["JP", "411"], ["CN", "804"], ["SE", "41D"],
+  ["DK", "406"], ["NO", "414"], ["IS", "40F"],
+]);
 
 interface Resolved {
   bold: boolean;
@@ -76,12 +90,12 @@ export class OdsStyles {
         }
         break;
       case "currency":
-        if (display !== "currency") {
-          data = { displayFormat: "currency", ...(data?.decimals !== undefined ? { decimals: data.decimals } : {}) };
-        } else {
-          data = { ...data! };
+        // Only when the file names the currency. Without a name the style's own
+        // format stands: a currency nobody named is what every consumer shows as
+        // US dollars.
+        if (currency !== null && currency !== "") {
+          data = { displayFormat: "currency", ...(data?.decimals !== undefined ? { decimals: data.decimals } : {}), currency };
         }
-        if (currency !== null && currency !== "") data.currency = currency;
         break;
     }
 
@@ -90,7 +104,8 @@ export class OdsStyles {
       italic: p.italic,
       textAlign: p.textAlign,
       displayFormat: data?.displayFormat ?? null,
-      decimals: data?.decimals ?? null,
+      // A code carries its own decimal places.
+      decimals: data?.formatCode !== undefined ? null : (data?.decimals ?? null),
       color: p.color,
       backgroundColor: p.backgroundColor,
       fontSize: p.fontSize !== null && p.fontSize !== this.defaultFontSize ? p.fontSize : null,
@@ -99,6 +114,7 @@ export class OdsStyles {
       borderBottom: p.borderBottom,
       borderLeft: p.borderLeft,
       currency: data?.currency ?? null,
+      formatCode: data?.formatCode ?? null,
     });
 
     return format.isEmpty() ? null : format;
@@ -206,7 +222,7 @@ export class OdsStyles {
         // A currency written as literal text around a number: "$#,##0.00"
         // converted from xlsx arrives this way, not as a currency-style.
         for (const text of parts.filter((p) => p.name === "text")) {
-          const iso = currencyCode(ownText(text).replace(/[-()"\u00A0]/g, ""));
+          const iso = NumFmtParser.isoOf(ownText(text).replace(/[-()"\u00A0]/g, ""));
           if (iso !== null) return { displayFormat: "currency", decimals: decimals ?? 0, currency: iso };
         }
         if (!number) return null;
@@ -216,11 +232,19 @@ export class OdsStyles {
       case "percentage-style":
         return { displayFormat: "percentage", decimals: decimals ?? 0 };
       case "currency-style": {
-        const out: DataFormat = { displayFormat: "currency", decimals: decimals ?? 0 };
-        const symbol = parts.find((p) => p.name === "currency-symbol");
-        const iso = symbol ? currencyCode(ownText(symbol)) : null;
-        if (iso !== null) out.currency = iso;
-        return out;
+        const element = parts.find((p) => p.name === "currency-symbol");
+        const symbol = phpTrim(ownText(element));
+        if (symbol !== "") {
+          const country = attr(element, NS.NUMBER, "country");
+          // The element says it is a currency, so three letters are one.
+          const iso = /^[A-Z]{3}$/.test(symbol)
+            ? symbol
+            : NumFmtParser.isoOf(symbol, country !== undefined ? (COUNTRY_LOCALES.get(country) ?? "") : null);
+          if (iso !== null) return { displayFormat: "currency", decimals: decimals ?? 0, currency: iso };
+          const code = codeOf(parts, decimals ?? 0);
+          if (code !== null) return { formatCode: code, decimals: decimals ?? 0 };
+        }
+        return { displayFormat: "number", decimals: decimals ?? 0 };
       }
       case "date-style":
         return ["hours", "minutes", "seconds", "am-pm"].some(has) ? { displayFormat: "datetime" } : { displayFormat: "date" };
@@ -293,9 +317,28 @@ function hex(value: string): string | null {
   return m ? "#" + m[1]!.toUpperCase() : null;
 }
 
-function currencyCode(symbol: string): string | null {
-  const s = phpTrim(symbol);
-  if (s === "") return null;
-  if (/^[A-Z]{3}$/.test(s)) return s;
-  return SYMBOL_TO_ISO[s] ?? null;
+/**
+ * A currency style as the number-format code that shows the same thing: its
+ * texts and sign as literals around the number, in the order they stand.
+ */
+function codeOf(parts: XmlNode[], decimals: number): string | null {
+  let code = "";
+  for (const part of parts) {
+    if (part.name === "text" || part.name === "currency-symbol") {
+      // A literal cannot hold a quote; nothing else in it is special.
+      const text = ownText(part).replace(/"/g, "");
+      const sign = phpTrim(text);
+      if (part.name === "currency-symbol" && SHARED_SIGNS.includes(sign)) {
+        // Quoted, a `$` would be read back as US dollars.
+        code += `[$${sign}]`;
+      } else if (text !== "") {
+        // Neighbouring texts are one literal.
+        code = code.endsWith('"') ? `${code.slice(0, -1)}${text}"` : `${code}"${text}"`;
+      }
+    } else if (part.name === "number") {
+      code += attr(part, NS.NUMBER, "grouping") === "true" ? "#,##0" : "0";
+      if (decimals > 0) code += "." + "0".repeat(Math.min(decimals, 255));
+    }
+  }
+  return utf8Length(code) <= 255 ? code : null;
 }

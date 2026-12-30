@@ -1,5 +1,7 @@
 import { BORDER_STYLES, CellFormat } from "../workbook/cell-format";
 import { NumFmtParser, type NumFmtParsed } from "./format/num-fmt-parser";
+import { asciiLower, phpTrim } from "./ods/ns";
+import { utf8Length } from "../util";
 import { at, el, els, parseXml, type XmlNode } from "./xml";
 
 interface FontRec {
@@ -43,18 +45,30 @@ export const StylesParser = {
       const customCode = numFmts[numFmtId];
       const numFmtParsed =
         customCode !== undefined ? NumFmtParser.parse(customCode) : NumFmtParser.parseBuiltin(numFmtId);
+      // A code no displayFormat describes is kept verbatim, so it is reported
+      // (and written back) rather than silently lost.
+      const foreign = numFmtParsed === null && customCode !== undefined && isForeignCode(customCode) ? customCode : null;
 
-      if (xfs.length === 0 && font === null && fill === null && border === null && !numFmtParsed && align === null) {
+      if (xfs.length === 0 && font === null && fill === null && border === null && !numFmtParsed && foreign === null && align === null) {
         xfs.push(null);
         continue;
       }
 
-      xfs.push(buildCellFormat(font, fill, border, numFmtParsed, align));
+      xfs.push(buildCellFormat(font, fill, border, numFmtParsed, align, foreign));
     }
 
     return xfs;
   },
 };
+
+/**
+ * Whether a code is one to keep. Excel's own limit is 255 characters, and so is
+ * the validator's: a longer one is no format, and is left out.
+ */
+function isForeignCode(code: string): boolean {
+  const trimmed = phpTrim(code);
+  return trimmed !== "" && asciiLower(trimmed) !== "general" && code.length <= 255 && utf8Length(code) <= 255;
+}
 
 function parseNumFmts(xml: XmlNode): Record<number, string> {
   const map: Record<number, string> = {};
@@ -110,6 +124,7 @@ function buildCellFormat(
   border: BorderRec | null,
   numFmt: NumFmtParsed | null,
   align: string | null,
+  formatCode: string | null = null,
 ): CellFormat {
   return new CellFormat({
     bold: font?.bold ?? false,
@@ -124,7 +139,9 @@ function buildCellFormat(
     borderRight: border?.right ?? null,
     borderBottom: border?.bottom ?? null,
     borderLeft: border?.left ?? null,
-    currency: numFmt?.currency ?? null,
+    // Beside a kept code: the currency it names, when it is certain about it.
+    currency: numFmt?.currency ?? (formatCode !== null ? NumFmtParser.currencyOf(formatCode) : null),
+    formatCode,
     borderTopStyle: border?.styles.top ?? null,
     borderRightStyle: border?.styles.right ?? null,
     borderBottomStyle: border?.styles.bottom ?? null,

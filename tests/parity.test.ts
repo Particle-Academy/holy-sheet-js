@@ -29,6 +29,22 @@ function phpAvailable(): boolean {
 const META = { creator: "Parity", created: "2024-01-01T00:00:00Z" };
 
 const SCHEMAS: Record<string, unknown> = {
+  currencies: {
+    meta: META,
+    sheets: [
+      {
+        name: "Money",
+        cells: {
+          A1: { value: 1234.5, format: { displayFormat: "currency", currency: "NZD", decimals: 0 } },
+          A2: { value: 1234.5, format: { displayFormat: "currency", currency: "CNY" } },
+          A3: { value: 1234.5, format: { displayFormat: "currency", currency: "JPY", decimals: 0 } },
+          A4: { value: 1234.5, format: { displayFormat: "currency", currency: "AUD" } },
+          A5: { value: 1234.5, format: { formatCode: '#,##0.00\\ "kr"' } },
+          A6: { value: 1234.5, format: { formatCode: "[$NZ$-1409]#,##0.00", currency: "NZD", bold: true } },
+        },
+      },
+    ],
+  },
   /**
    * The numeric hazards from the polyglot plan's §5, as an actual PARITY case.
    *

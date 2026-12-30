@@ -1,5 +1,5 @@
 import { SchemaException } from "../exceptions";
-import { isNumericString, isPlainObject, numericStringToNumber, typeOf } from "../util";
+import { isNumericString, isPlainObject, numericStringToNumber, typeOf, utf8Length } from "../util";
 import { DataValidations } from "./data-validations";
 import { CellAddress } from "../workbook/cell-address";
 import { BORDER_STYLES } from "../workbook/cell-format";
@@ -289,6 +289,13 @@ export class Validator {
       for (const [address, cell] of Object.entries(sheet.cells as Record<string, Any>)) {
         if (isPlainObject(cell) && isPlainObject(cell.format)) {
           errors.push(...validateBorders(cell.format, `${path}.cells.${address}.format`));
+          if (Object.prototype.hasOwnProperty.call(cell.format, "formatCode")) {
+            const code = cell.format.formatCode;
+            if (typeof code !== "string" || code === "" || utf8Length(code) > 255) {
+              errors.push(error(`${path}.cells.${address}.format.formatCode`, "a non-empty number-format code of at most 255 bytes", typeOf(code), code,
+                "A raw Excel number-format code, as describe() reads it from a file. Prefer displayFormat for anything it covers."));
+            }
+          }
         }
       }
     }

@@ -122,9 +122,14 @@ normalizer's `coerceCached` turns an ISO `computedValue` back into a serial.
 
 **A column's `format` code is `CellFormat.formatCode` with no displayFormat**,
 written verbatim by `StylesRegistry` (PHP's `formatCode`). The column type still
-coerces the value through the type-derived format kept beside it. This port's
-reader does not yet keep a foreign code from a file, and `fromInput` does not read
-a cell-level `formatCode`; PHP does both.
+coerces the value through the type-derived format kept beside it.
+
+**A currency is never returned without its name.** Every consumer reads
+`displayFormat: "currency"` with no `currency` as US dollars, so `NumFmtParser`
+returns the triple only for a code it can name and that the writer writes the
+same way. Every other code comes back verbatim as `formatCode`, with `currency`
+beside it (and no `displayFormat`) when the code is certain about it. The cases
+are holy-sheet's `tests/fixtures/num-fmt/cases.json`, run by all three engines.
 
 **The active sheet and the `formulas` option follow PHP (CC-fancy-0050).**
 `read()` puts `activeSheet: {index, name}` right after `sheets`;

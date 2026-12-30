@@ -148,6 +148,7 @@ function formatToObject(f: CellFormat): Record<string, unknown> {
     if (color !== null) out[key] = style === null ? color : { style, color };
   }
   if (f.currency !== null) out["currency"] = f.currency;
+  if (f.formatCode !== null) out["formatCode"] = f.formatCode;
   return out;
 }
 

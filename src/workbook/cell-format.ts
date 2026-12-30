@@ -59,9 +59,8 @@ export class CellFormat {
   readonly borderLeft: string | null;
   readonly currency: string | null;
   /**
-   * A number-format code no displayFormat describes, written verbatim. Set by a
-   * column's `format` (PHP's `formatCode`, which PHP's reader also fills from a
-   * foreign code; this port's reader does not yet).
+   * A number-format code no displayFormat describes, written verbatim: a
+   * foreign code read from a file, a cell's `formatCode`, or a column's `format`.
    */
   readonly formatCode: string | null;
   readonly borderTopStyle: string | null;
@@ -152,6 +151,7 @@ export class CellFormat {
       borderBottom: bottom,
       borderLeft: left,
       currency: a.currency ?? null,
+      formatCode: typeof a.formatCode === "string" ? a.formatCode : null,
       borderTopStyle: topStyle,
       borderRightStyle: rightStyle,
       borderBottomStyle: bottomStyle,

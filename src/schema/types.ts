@@ -50,6 +50,11 @@ export interface CellFormatInput {
   borderBottom?: BorderInput | null;
   borderLeft?: BorderInput | null;
   currency?: string;
+  /**
+   * A raw Excel number-format code (at most 255 bytes), used when there is no
+   * `displayFormat`. `read()` returns it for a format no `displayFormat` describes.
+   */
+  formatCode?: string;
 }
 
 /** A border line style. `thin` is the default, and a bare colour means it. */

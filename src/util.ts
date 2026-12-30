@@ -69,6 +69,11 @@ export function formatFloat(v: number): string {
   return s === "" || s === "-0" ? "0" : s;
 }
 
+/** The length of a string in UTF-8 bytes, which is what PHP's `strlen` counts. */
+export function utf8Length(s: string): number {
+  return new TextEncoder().encode(s).length;
+}
+
 /** PHP-style debug type name, used by the validator's `got` field. */
 export function typeOf(value: unknown): string {
   if (value === null || value === undefined) return "null";
