@@ -10,33 +10,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Changed
-
-- **BREAKING (what two ops do):** `rename_sheet` and `remove_sheet` now also
-  change what refers to the sheet. See Fixed. What to do: nothing, if you apply
-  an op once and keep the result. If you store op lists and replay them, a
-  stored rename or removal now gives workbooks whose formulas follow, which
-  the old replay did not; a later op in the list that writes the old formula
-  still wins. If you corrected the formulas yourself after a rename, that code
-  finds nothing left to correct.
-
-### Fixed
-
-- `rename_sheet` left everything on the old name: `=Data!B1*2` went on asking
-  for a sheet that was gone. Formulas on every sheet, chart ranges, the source
-  of a dropdown, defined names and `activeSheet` now follow the new name, with
-  quotes where the name needs them (`'Q1 data'!B1`). Text that mentions the
-  sheet stays as it is.
-- `remove_sheet` leaves `#REF!` where the sheet was read (`=#REF!B1*2`), as a
-  spreadsheet application does, and drops the stored result of those cells.
-  Before, a sheet added later under the same name was read in its place. A
-  dropdown that took its choices from the removed sheet does not pass
-  `validate()` until it has another source, as before.
-- A formula with `#REF!` in it is reported by `lint()` as `#REF!`, with a hint
-  that says so. It was `#NAME?`.
-- A chart range on a removed sheet (`#REF!$B$1:$B$3`) is read and written as it
-  is, not as a sheet called `#REF`.
-
 ## [2.16.0] - 2026-12-30
 
 ### Added
@@ -51,6 +24,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **BREAKING (what two ops do):** `rename_sheet` and `remove_sheet` now also
+  change what refers to the sheet. See Fixed. What to do: nothing, if you apply
+  an op once and keep the result. If you store op lists and replay them, a
+  stored rename or removal now gives workbooks whose formulas follow, which
+  the old replay did not; a later op in the list that writes the old formula
+  still wins. If you corrected the formulas yourself after a rename, that code
+  finds nothing left to correct.
 - **BREAKING (in a minor): `read()` returns a currency only when the file names
   one.** An amount formatted with a sign that belongs to no single currency
   (`"kr"#,##0`, `"R$ "#,##0.00`), or with text that is not a currency at all
@@ -177,6 +157,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   It was written as if it were a number, which a spreadsheet application may
   report as damage. Nothing to do.
 - A `%` inside text (`"5% "0`) no longer makes a number read as a percentage.
+- `rename_sheet` left everything on the old name: `=Data!B1*2` went on asking
+  for a sheet that was gone. Formulas on every sheet, chart ranges, the source
+  of a dropdown, defined names and `activeSheet` now follow the new name, with
+  quotes where the name needs them (`'Q1 data'!B1`). Text that mentions the
+  sheet stays as it is.
+- `remove_sheet` leaves `#REF!` where the sheet was read (`=#REF!B1*2`), as a
+  spreadsheet application does, and drops the stored result of those cells.
+  Before, a sheet added later under the same name was read in its place. A
+  dropdown that took its choices from the removed sheet does not pass
+  `validate()` until it has another source, as before.
+- A formula with `#REF!` in it is reported by `lint()` as `#REF!`, with a hint
+  that says so. It was `#NAME?`.
+- A chart range on a removed sheet (`#REF!$B$1:$B$3`) is read and written as it
+  is, not as a sheet called `#REF`.
 
 ### Security
 
