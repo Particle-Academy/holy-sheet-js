@@ -459,7 +459,12 @@ function numberText(value: number): string {
   // 14 places are not enough for a number close to zero: 1.5e-20 was written as
   // 0. Such a number is written with an exponent.
   if (Number.isFinite(value) && Math.abs(Number(text) - value) > Math.abs(value) * 1e-12) {
-    const [digits, exponent] = value.toExponential(14).split("e");
+    // An exact tie goes to the even digit, as in PHP and Python; toExponential
+    // rounds it up.
+    const exact = value.toExponential(100);
+    const cut = exact.indexOf(".") + 15;
+    const tie = /^50*e/.test(exact.slice(cut)) && "02468".includes(exact[cut - 1]!);
+    const [digits, exponent] = (tie ? exact.slice(0, cut) + exact.slice(exact.indexOf("e")) : value.toExponential(14)).split("e");
     return `${digits!.replace(/\.?0+$/, "")}E${Number(exponent)}`;
   }
   return text;
