@@ -24,12 +24,12 @@ const BUILTIN: Record<number, string> = {
   2: "0.00",
   3: "#,##0",
   4: "#,##0.00",
-  // 5 to 8, 42 and 44 are the currency of whoever opens the file, which the file
-  // does not name. They read as the numbers they are.
-  5: "#,##0",
-  6: "#,##0",
-  7: "#,##0.00",
-  8: "#,##0.00",
+  // 5 to 8, 42 and 44 show the currency of whoever opens the file, which the
+  // file does not name. These are the same formats without the sign.
+  5: "#,##0 ;(#,##0)",
+  6: "#,##0 ;[Red](#,##0)",
+  7: "#,##0.00;(#,##0.00)",
+  8: "#,##0.00;[Red](#,##0.00)",
   9: "0%",
   10: "0.00%",
   11: "0.00E+00",
@@ -48,10 +48,10 @@ const BUILTIN: Record<number, string> = {
   38: "#,##0 ;[Red](#,##0)",
   39: "#,##0.00;(#,##0.00)",
   40: "#,##0.00;[Red](#,##0.00)",
-  41: "#,##0",
-  42: "#,##0",
-  43: "#,##0.00",
-  44: "#,##0.00",
+  41: '_(* #,##0_);_(* \\(#,##0\\);_(* "-"_);_(@_)',
+  42: '_(* #,##0_);_(* \\(#,##0\\);_(* "-"_);_(@_)',
+  43: '_(* #,##0.00_);_(* \\(#,##0.00\\);_(* "-"??_);_(@_)',
+  44: '_(* #,##0.00_);_(* \\(#,##0.00\\);_(* "-"??_);_(@_)',
   45: "mm:ss",
   46: "[h]:mm:ss",
   47: "mmss.0",
@@ -179,17 +179,13 @@ function describe(formatCode: string | null): NumFmtParsed | null {
     return { displayFormat: hasTimeComponent(code) ? "datetime" : "date" };
   }
 
-  // Not a "%" that is text or padding: `"5% "0` is a plain number.
-  if (scan(code).bare.includes("%")) {
-    return { displayFormat: "percentage", decimals: decimalsAfter(code) };
-  }
+  // A number or a percentage exactly as NumFmtBuilder writes it. A negative
+  // section that only repeats it behind a minus shows the same.
+  const m = /^(#,##0(?:\.0+)?|0(?:\.0+)?%)(?:;-\1)?$/.exec(code);
+  if (m) return { displayFormat: m[1]!.endsWith("%") ? "percentage" : "number", decimals: decimalsAfter(code) };
 
   const currency = writtenCurrency(code);
   if (currency !== null) return { displayFormat: "currency", decimals: decimalsAfter(code), currency };
-
-  if (/^#?,?#?#?0(\.0+)?$/.test(code.split(";")[0]!)) {
-    return { displayFormat: "number", decimals: decimalsAfter(code) };
-  }
 
   return null;
 }
@@ -208,11 +204,9 @@ function writtenCurrency(code: string): string | null {
     const end = code.indexOf('"', 1);
     if (end === -1) return null;
     const text = code.slice(1, end);
-    // A sign the writer has, whatever number format follows it.
     const known = symbolToIso(text);
-    if (known !== null) return known;
-    if (!/^[A-Z]{3} $/.test(text)) return null;
-    iso = text.slice(0, 3);
+    if (known === null && !/^[A-Z]{3} $/.test(text)) return null;
+    iso = known ?? text.slice(0, 3);
     token = code.slice(0, end + 1);
   } else if (code.startsWith("[$¥-804]")) {
     iso = "CNY";

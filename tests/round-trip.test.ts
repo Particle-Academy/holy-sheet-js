@@ -68,6 +68,6 @@ describe("what the writer writes, the reader reads", () => {
         '<number:number-style style:name="N1"><number:number number:decimal-places="2000000000"/></number:number-style><style:style style:name="ce1" style:family="table-cell" style:data-style-name="N1"/>',
       ),
     );
-    expect(read.sheets[0].cells.A1.format).toEqual({ displayFormat: "number", decimals: 10 });
+    expect(read.sheets[0].cells.A1.format).toEqual({ formatCode: "0.0000000000" });
   });
 });

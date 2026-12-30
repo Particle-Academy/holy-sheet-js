@@ -1,10 +1,10 @@
 /** Shared low-level helpers that mirror PHP's loose numeric semantics. */
 
-/** PHP `is_numeric` (approx): optional leading whitespace, sign, int/float, exponent. */
+/** PHP `is_numeric`: optional white space around a sign, digits with a point, an exponent. */
 export function isNumericString(v: unknown): boolean {
   if (typeof v === "number") return Number.isFinite(v);
   if (typeof v !== "string") return false;
-  return /^\s*[+-]?(\d+(\.\d+)?|\.\d+)([eE][+-]?\d+)?$/.test(v);
+  return /^[ \t\n\r\v\f]*[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?[ \t\n\r\v\f]*$/.test(v);
 }
 
 /**

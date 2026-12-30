@@ -113,5 +113,9 @@ function allMatch(sample: unknown[], regex: RegExp): boolean {
 }
 
 function allStringish(sample: unknown[]): boolean {
-  return sample.every((v) => typeof v === "string");
+  return sample.every((v) => {
+    // An object cell with text in it is text: `{ value: "007" }`.
+    const cell = v as Any;
+    return typeof (cell !== null && typeof cell === "object" && cell.formula == null ? cell.value : v) === "string";
+  });
 }

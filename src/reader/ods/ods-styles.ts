@@ -85,7 +85,7 @@ export class OdsStyles {
         data = { displayFormat: "datetime" };
         break;
       case "percentage":
-        if (display !== "percentage") {
+        if (display !== "percentage" && !data?.formatCode?.includes("%")) {
           data = { displayFormat: "percentage", ...(data?.decimals !== undefined ? { decimals: data.decimals } : {}) };
         }
         break;
@@ -203,7 +203,7 @@ export class OdsStyles {
       const condition = (attr(map, NS.STYLE, "condition") ?? "").replace(/[ \t\n\r\f\v]+/g, "");
       if (condition === "value()>=0" || condition === "value()>0") {
         const mapped = this.dataFormat(attr(map, NS.STYLE, "apply-style-name") ?? "", depth + 1);
-        if (mapped !== null) return mapped;
+        if (mapped !== null) return this.signedFormat(el, mapped);
       }
     }
 
@@ -227,11 +227,10 @@ export class OdsStyles {
           if (iso !== null) return { displayFormat: "currency", decimals: decimals ?? 0, currency: iso };
         }
         if (!number) return null;
-        // A number with no decimal places set is "General".
-        return decimals === null ? { displayFormat: "auto" } : { displayFormat: "number", decimals };
+        return exactly(el, { displayFormat: "number", decimals: decimals ?? 0 });
       }
       case "percentage-style":
-        return { displayFormat: "percentage", decimals: decimals ?? 0 };
+        return exactly(el, { displayFormat: "percentage", decimals: decimals ?? 0 });
       case "currency-style": {
         const element = parts.find((p) => p.name === "currency-symbol");
         const symbol = phpTrim(ownText(element));
@@ -242,7 +241,7 @@ export class OdsStyles {
             ? symbol
             : NumFmtParser.isoOf(symbol, country !== undefined ? (COUNTRY_LOCALES.get(country) ?? "") : null);
           if (iso !== null) return { displayFormat: "currency", decimals: decimals ?? 0, currency: iso };
-          const code = codeOf(parts, decimals ?? 0);
+          const code = codeOf(el, decimals ?? 0);
           if (code !== null) return { formatCode: code, decimals: decimals ?? 0 };
         }
         return { displayFormat: "number", decimals: decimals ?? 0 };
@@ -257,6 +256,46 @@ export class OdsStyles {
         return null;
     }
   }
+
+  /**
+   * A number or percentage style whose negatives (and zeros) have a style of
+   * their own, as a code with a section for each: `#,##0;(#,##0)`. A negative
+   * that is the positive behind a minus needs none.
+   */
+  private signedFormat(el: XmlNode, positive: DataFormat): DataFormat {
+    const numeric = (node: XmlNode | undefined): node is XmlNode => node?.name === "number-style" || node?.name === "percentage-style";
+    if (!numeric(el) || positive.currency !== undefined) return positive;
+    const maps = new Map<string, XmlNode | undefined>();
+    for (const map of childrenIn(el, NS.STYLE)) {
+      if (map.name !== "map") continue;
+      const condition = (attr(map, NS.STYLE, "condition") ?? "").replace(/[ \t\n\r\f\v]+/g, "");
+      if (!maps.has(condition)) maps.set(condition, this.dataStyles.get(attr(map, NS.STYLE, "apply-style-name") ?? ""));
+    }
+    const sections = maps.get("value()>=0") ? [maps.get("value()>=0"), el] : [maps.get("value()>0"), maps.get("value()<0"), el];
+
+    const codes: string[] = [];
+    for (const [i, section] of sections.entries()) {
+      const code = numeric(section) ? codeOf(section) : null;
+      if (code === null || code === "") return positive;
+      const color = i > 0 ? attr(child(section!, NS.STYLE, "text-properties"), NS.FO, "color") : undefined;
+      codes.push((color?.toLowerCase() === "#ff0000" ? "[Red]" : "") + code);
+    }
+    if (codes.length === 2 && codes[1] === '"-"' + codes[0]) return positive;
+    const code = codes.join(";");
+    return utf8Length(code) <= 255 ? { formatCode: code, decimals: positive.decimals ?? 0 } : positive;
+  }
+}
+
+/**
+ * A number or percentage style as the displayFormat that shows the same, or else
+ * as its number-format code: one without a thousands separator is not `number`,
+ * which has one. `fallback` is for a style too long to be a code.
+ */
+function exactly(el: XmlNode, fallback: DataFormat): DataFormat {
+  const code = codeOf(el);
+  if (code === null) return fallback;
+  // The places too, for a cell whose value says it is a percentage or a currency.
+  return NumFmtParser.parse(code) ?? { formatCode: code, decimals: fallback.decimals };
 }
 
 /** The nearest value of one property attribute. */
@@ -319,15 +358,25 @@ function hex(value: string): string | null {
 }
 
 /**
- * A currency style as the number-format code that shows the same thing: its
- * texts and sign as literals around the number, in the order they stand.
+ * A data style as the number-format code that shows the same thing: its texts and
+ * sign as literals around the number, in the order they stand. Null for one no
+ * code of this kind describes. `places` is the decimal places of a number that
+ * sets none; null shows it as General does.
  */
-function codeOf(parts: XmlNode[], decimals: number): string | null {
+function codeOf(el: XmlNode, places: number | null = null): string | null {
+  const percent = el.name === "percentage-style";
+  let isPercent = false;
   let code = "";
-  for (const part of parts) {
+  for (const part of childrenIn(el, NS.NUMBER)) {
+    if (part.name === "scientific-number" || part.name === "fraction") return null;
     if (part.name === "text" || part.name === "currency-symbol") {
       // A literal cannot hold a quote; nothing else in it is special.
       const text = ownText(part).replace(/"/g, "");
+      if (percent && phpTrim(text) === "%") {
+        code += text === "%" ? "%" : '" "%';
+        isPercent = true;
+        continue;
+      }
       const sign = phpTrim(text);
       if (part.name === "currency-symbol" && SHARED_SIGNS.includes(sign)) {
         // Quoted, a `$` would be read back as US dollars.
@@ -337,9 +386,26 @@ function codeOf(parts: XmlNode[], decimals: number): string | null {
         code = code.endsWith('"') ? `${code.slice(0, -1)}${text}"` : `${code}"${text}"`;
       }
     } else if (part.name === "number") {
-      code += attr(part, NS.NUMBER, "grouping") === "true" ? "#,##0" : "0";
-      if (decimals > 0) code += "." + "0".repeat(Math.min(decimals, 255));
+      const least = attr(part, NS.NUMBER, "min-decimal-places");
+      const set = attr(part, NS.NUMBER, "decimal-places") ?? least;
+      const integers = attr(part, NS.NUMBER, "min-integer-digits");
+      // Bounded: a file may ask for any number of digits.
+      const between = (n: number, max: number): number => Math.max(0, Math.min(max, n));
+      let decimals = set !== undefined ? between(phpInt(set), 10) : places;
+      const digits = integers !== undefined ? between(phpInt(integers), 20) : 1;
+      const grouping = attr(part, NS.NUMBER, "grouping") === "true";
+      if (decimals === null) {
+        if (digits <= 1 && !grouping) {
+          code += "General";
+          continue;
+        }
+        decimals = 0;
+      }
+      const integer = "0".repeat(digits).padStart(grouping ? 4 : 1, "#");
+      code += grouping ? `${integer.slice(0, -3)},${integer.slice(-3)}` : integer;
+      const zeros = least !== undefined ? between(phpInt(least), decimals) : decimals;
+      if (decimals > 0) code += "." + "0".repeat(zeros) + "#".repeat(decimals - zeros);
     }
   }
-  return utf8Length(code) <= 255 ? code : null;
+  return utf8Length(code) <= 255 && isPercent === percent ? code : null;
 }

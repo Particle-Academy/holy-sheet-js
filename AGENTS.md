@@ -47,7 +47,9 @@ works with any agent loop.
   `write(schema, path, options)`). The default, `"promote"`, writes a bare string
   starting with `=` as a formula; `"explicit"` writes it as text, so only a
   `{ formula }` cell is a formula.
-- Build from data: `fromArray`, `fromCsv`.
+- Build from data: `fromArray`, `fromCsv`. `fromCsv` keeps a field
+  as text unless the number is written the same way (`007`, `=A1` stay text, as
+  object cells).
 - Versions: `diff(a, b)`, `reduce(schema, ops)`, `opSchema()`, `equivalent(a, b)`.
 - Templates: `convertTemplate`, or the CLI
   `npx holy-sheet template:convert budget.xltx budget.xlsx`.
