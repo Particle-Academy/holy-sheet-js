@@ -12,10 +12,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- Malformed `mergedRegions` now gives a finding at each invalid entry or address,
-  including the required `{"start":"A1","end":"D1"}` shape. Because writes
-  already validate, they now refuse these schemas before writing instead of
-  silently losing a merge. Use a list of these objects with valid A1 addresses;
+- `write()` now refuses malformed `mergedRegions` before writing instead of
+  silently losing a merge. Validation names each invalid entry or address and
+  shows the required `{"start":"A1","end":"D1"}` shape. Use a list of these
+  objects with valid A1 addresses;
   `validateAndRepair()` reports ambiguous merges without guessing a repair.
   Readers omit malformed merge addresses from external files so their output
   remains writable. Empty `{}` is accepted as an empty list, as in PHP.
