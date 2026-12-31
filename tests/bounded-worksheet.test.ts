@@ -17,15 +17,23 @@ afterEach(() => vi.restoreAllMocks());
 it.each(["cells", "rows"])("releases closed %s while parsing, rather than keeping the full row tree", (kind) => {
   const push = Array.prototype.push;
   let mostCells = 0, mostRows = 0, seen = 0;
-  vi.spyOn(Array.prototype, "push").mockImplementation(function (this: unknown[], ...items: unknown[]) {
-    const result = push.apply(this, items);
-    if ((items[0] as { name?: string } | undefined)?.name === "c") mostCells = Math.max(mostCells, this.length);
-    if ((items[0] as { name?: string } | undefined)?.name === "row") mostRows = Math.max(mostRows, this.length);
-    return result;
-  });
-  const cells = Array.from({ length: 128 }, (_, i) => `<c r="A${i + 1}"><v>2</v></c>`);
-  const body = kind === "cells" ? '<row>' + cells.join('') + '</row>' : cells.map((c) => '<row>' + c + '</row>').join('');
-  const root = xml.parseWorksheet(worksheet('<sheetData>' + body + '</sheetData>'), () => { seen++; });
+  let root: ReturnType<typeof xml.parseWorksheet> = null;
+  try {
+    // Vitest itself records calls with push; observe directly and restore it
+    // before assertions, so its own call tracking cannot recurse into the spy.
+    Array.prototype.push = function (this: unknown[], ...items: unknown[]) {
+      const result = push.apply(this, items);
+      if ((this[0] as { name?: string } | undefined)?.name === "#root") return result;
+      if ((items[0] as { name?: string } | undefined)?.name === "c") mostCells = Math.max(mostCells, this.length);
+      if ((items[0] as { name?: string } | undefined)?.name === "row") mostRows = Math.max(mostRows, this.length);
+      return result;
+    };
+    const cells = Array.from({ length: 128 }, (_, i) => `<c r="A${i + 1}"><v>2</v></c>`);
+    const body = kind === "cells" ? '<row>' + cells.join('') + '</row>' : cells.map((c) => '<row>' + c + '</row>').join('');
+    root = xml.parseWorksheet(worksheet('<sheetData>' + body + '</sheetData>'), () => { seen++; });
+  } finally {
+    Array.prototype.push = push;
+  }
   expect(seen).toBe(128);
   expect(xml.el(root, "sheetData")!.children).toHaveLength(0);
   expect(kind === "cells" ? mostCells : mostRows).toBeLessThanOrEqual(1);
