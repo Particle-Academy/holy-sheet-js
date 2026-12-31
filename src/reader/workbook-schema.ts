@@ -1,4 +1,5 @@
 import { DataValidations } from "../schema/data-validations";
+import { MergedRegions } from "../schema/merged-regions";
 import type { Cell } from "../workbook/cell";
 import type { CellComment } from "../workbook/cell-comment";
 import type { CellFormat } from "../workbook/cell-format";
@@ -42,8 +43,10 @@ function sheetToSchema(sheet: Sheet, date1904 = false): Record<string, unknown> 
   }
 
   const out: Record<string, unknown> = { name: sheet.name, cells };
-  if (sheet.mergedRegions.length > 0) {
-    out["mergedRegions"] = sheet.mergedRegions.map((m) => ({ start: m.start, end: m.end }));
+  // A file may carry malformed refs. Return only merges the schema can write.
+  const merges = sheet.mergedRegions.filter((m) => MergedRegions.isAddress(m.start) && MergedRegions.isAddress(m.end));
+  if (merges.length > 0) {
+    out["mergedRegions"] = merges.map((m) => ({ start: m.start, end: m.end }));
   }
   if (sheet.columnWidths.size > 0) {
     const widths: Record<number, number> = {};

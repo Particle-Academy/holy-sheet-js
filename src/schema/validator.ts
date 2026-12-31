@@ -1,6 +1,7 @@
 import { SchemaException } from "../exceptions";
 import { isNumericString, isPlainObject, numericStringToNumber, typeOf, utf8Length } from "../util";
 import { DataValidations } from "./data-validations";
+import { MergedRegions } from "./merged-regions";
 import { CellAddress } from "../workbook/cell-address";
 import { BORDER_STYLES } from "../workbook/cell-format";
 import { ChartRange } from "../workbook/chart-range";
@@ -309,6 +310,12 @@ export class Validator {
 
     if (sheet.charts != null) {
       errors.push(...validateCharts(sheet.charts, path, typeof sheet.name === "string" ? sheet.name : ""));
+    }
+
+    if (Object.prototype.hasOwnProperty.call(sheet, "mergedRegions")) {
+      for (const [sub, expected, got, value, hint] of MergedRegions.problems(sheet.mergedRegions)) {
+        errors.push(error(`${path}.mergedRegions${sub}`, expected, got, value, hint));
+      }
     }
 
     if (Object.prototype.hasOwnProperty.call(sheet, "dataValidations")) {

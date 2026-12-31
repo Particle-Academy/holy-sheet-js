@@ -234,7 +234,8 @@ export class Normalizer {
 
   private normalizeMerges(list: Any[]): MergedRegion[] {
     const out: MergedRegion[] = [];
-    for (const m of list) {
+    // PHP-compatible empty {} has no entries, just like [].
+    for (const m of Array.isArray(list) ? list : []) {
       if (m && m.start !== undefined && m.end !== undefined) {
         out.push(new MergedRegion(String(m.start), String(m.end)));
       }
