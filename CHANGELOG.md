@@ -10,6 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.19.0] - 2026-12-31
+
 ### Security
 
 - **BREAKING (in a minor): a workbook may define at most 50,000 styles.** The reader
