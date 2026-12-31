@@ -82,7 +82,7 @@ export class OdsReader {
     const getText = (name: string): string | null => {
       if (!files[name]) return null;
       const text = decodePart(files[name]);
-      counted.part(name, text, files[name].length);
+      counted.part(name, text, files[name]);
       return text;
     };
 

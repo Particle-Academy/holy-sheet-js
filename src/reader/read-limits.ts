@@ -2,6 +2,7 @@ import { ArchiveRefused, ReadLimitExceeded, type ReadLimitName } from "../except
 import { phpTrim, utf8Length } from "../util";
 import { CellAddress } from "../workbook/cell-address";
 import { DEFAULT_ARCHIVE_LIMITS, resolveArchiveLimits, type ArchiveLimits } from "../zip/source-archive";
+import { checkTags } from "../zip/tag-limit";
 import { countXml, scanXml } from "./xml";
 
 /** Positive integers keyed by limit name; any subset overrides the defaults. */
@@ -23,6 +24,8 @@ export interface ReadLimitOptions {
   maxElements?: number;
   /** Attributes of one XML element. */
   maxAttributes?: number;
+  /** Namespace declarations in scope, added up over the XML elements and attributes of the file. */
+  maxNamespaceLookups?: number;
 }
 
 /** What `read()` / `describe()` take as `limits`: the read limits and the archive limits. */
@@ -30,7 +33,7 @@ export type AllReadLimits = ReadLimitOptions & ArchiveLimits;
 
 /**
  * The defaults, at the default archive limits. Mirrors PHP
- * `ReadLimits::DEFAULTS`, where the reason for each is. Four of them grow with
+ * `ReadLimits::DEFAULTS`, where the reason for each is. Five of them grow with
  * an archive limit the app raised, so raising the byte limits for a large
  * workbook is still enough to read it: see `ReadLimits.from`.
  */
@@ -47,6 +50,7 @@ export const DEFAULT_READ_LIMITS: Readonly<Required<ReadLimitOptions>> = Object.
   maxSheets: 10000,
   maxElements: 8388608,
   maxAttributes: 256,
+  maxNamespaceLookups: 268435456,
 });
 
 /** The most `maxCells` grows to by itself. An app can still set more. */
@@ -74,7 +78,9 @@ export class ReadLimits {
   private textBytes = 0;
   private merges = 0;
   private reusedBytes = 0;
-  private readonly partsRead = new Set<string>();
+  private namespaceLookups = 0;
+  /** The namespace lookups of each part read so far, by name. */
+  private readonly partsRead = new Map<string, number>();
   private readonly letterCache = new Map<string, number>();
 
   private constructor(
@@ -90,10 +96,11 @@ export class ReadLimits {
    * `ArchiveRefused("archive_limits")`. The message names the setting. Every
    * key is checked before anything is opened. Mirrors PHP `ReadLimits::from`.
    *
-   * A limit that is not given has its default, and four defaults are at least a
+   * A limit that is not given has its default, and five defaults are at least a
    * share of an archive limit: `maxCells` one for 50 bytes of `maxExpandedBytes`
    * (to 20,000,000), `maxRepeatedTextBytes` all of it, `maxElements` one for 8
-   * bytes of `maxPartBytes`. No ordinary file is that dense, so these stop a
+   * bytes of `maxPartBytes`, `maxNamespaceLookups` 4 for each byte of
+   * `maxPartBytes` or 1 for each of `maxExpandedBytes`, whichever is more. No ordinary file is that dense, so these stop a
    * crafted one without asking an app that raised the byte limits for more.
    * `maxColumnDefinitions` is at least `maxColumns`.
    */
@@ -119,6 +126,7 @@ export class ReadLimits {
     atLeast("maxRepeatedTextBytes", bytes.maxExpandedBytes);
     atLeast("maxElements", Math.floor(bytes.maxPartBytes / 8));
     atLeast("maxColumnDefinitions", limits.maxColumns);
+    atLeast("maxNamespaceLookups", Math.max(4 * bytes.maxPartBytes, bytes.maxExpandedBytes));
     return new ReadLimits(limits, bytes);
   }
 
@@ -164,32 +172,35 @@ export class ReadLimits {
    * attributes on one element, than the limits allow: every element of a part
    * becomes a node, used or not. A part read a second time (many sheets may name
    * one part) costs its bytes again, and those count against `maxExpandedBytes`
-   * as the first reading's did. True when it was read before.
+   * as the first reading's did, and its namespace lookups count again. True when
+   * it was read before. `src` is the text of `raw`.
    */
-  part(name: string, src: string, bytes: number): boolean {
-    const again = this.partsRead.has(name);
-    if (again) {
-      this.reusedBytes += Math.max(bytes, LEAST_REUSED_BYTES);
+  part(name: string, src: string, raw: Uint8Array): boolean {
+    const again = this.partsRead.get(name);
+    if (again !== undefined) {
+      this.reusedBytes += Math.max(raw.length, LEAST_REUSED_BYTES);
       if (this.reusedBytes > this.archive.maxExpandedBytes) {
         throw ArchiveRefused.overLimit("maxExpandedBytes", this.archive.maxExpandedBytes, this.reusedBytes);
       }
+      this.namespaceLookups += again;
+      check("maxNamespaceLookups", this.limits.maxNamespaceLookups, this.namespaceLookups);
       return true;
     }
-    this.partsRead.add(name);
-    this.elements(src);
+    const before = this.namespaceLookups;
+    this.elements(src, raw);
+    this.partsRead.set(name, this.namespaceLookups - before);
     return false;
   }
 
-  /** The elements of one part and the attributes of each, against the limits, before it is parsed. */
-  elements(src: string): void {
-    countXml(
-      src,
-      this.limits.maxAttributes,
-      (count) => {
-        if (count > this.limits.maxElements) check("maxElements", this.limits.maxElements, count);
-      },
-      (count) => check("maxAttributes", this.limits.maxAttributes, count),
-    );
+  /**
+   * The elements of one part, the attributes of each and the namespace lookups of
+   * the file with it, against the limits, before it is parsed. `src` is the text of `raw`.
+   */
+  elements(src: string, raw: Uint8Array): void {
+    this.namespaceLookups = checkTags(raw, this.limits.maxAttributes, this.limits.maxNamespaceLookups, this.namespaceLookups);
+    countXml(src, (count) => {
+      if (count > this.limits.maxElements) check("maxElements", this.limits.maxElements, count);
+    });
   }
 
   /** The cells of one sheet, against what this runtime can hold at any limit. */

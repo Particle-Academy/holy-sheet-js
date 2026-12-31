@@ -93,6 +93,14 @@ declaration or undecodable encoding, and that refuses the package
 (`refusedDeclaration()`). A test fails if `src/` decodes a part or looks for a
 DOCTYPE anywhere else. `tests/doctype-refusal.test.ts` holds the cases.
 
+**What would keep the parser busy is counted by `src/zip/tag-limit.ts`, before the parse.** It is the
+same file in last-word and dark-slide: only the import and `refuse()` are ours, so a fix there is
+copied here line for line, and the other way. The cases all of them share are in
+`attribute-limit-cases.json`, one file with one content in each repo. A part that is
+parsed again, for a second sheet or to tell a template from a document, is counted
+again: call `ReadLimits` `elements()` or `part()` once for each. It takes the bytes
+of the part, not the decoded text, because the encoding is part of what it checks.
+
 **Read limits are counted BEFORE a part is parsed, never after.**
 `ReadLimits.worksheetPart()` and `sharedStringsPart()` run `scanXml` over the
 part's text (no nodes) before `parseXml`. Don't move a count onto the parsed

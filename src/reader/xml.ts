@@ -273,27 +273,12 @@ export function scanXml(
 
 /**
  * Refuse a part that would parse into too much, BEFORE it is parsed: `elements`
- * and `attributes` are called with the running count of elements and with each
- * big element's attributes, and throw. An attribute takes five characters at
- * least, so only an element longer than `attributesFrom` of them is looked into.
+ * is called with the running count of its elements, and throws.
  */
-export function countXml(
-  src: string,
-  attributesFrom: number,
-  elements: (count: number) => void,
-  attributes: (count: number) => void,
-): void {
+export function countXml(src: string, elements: (count: number) => void): void {
   let count = 0;
   // Past the end of the root too: the parse goes through whatever follows it.
-  scanTags(src, (_depth, start, end) => {
-    elements(++count);
-    if (end - start < attributesFrom * 5) return;
-    let i = start;
-    while (i < end && !isSpace(src.charCodeAt(i))) i++;
-    let here = 0;
-    eachAttribute(src.slice(i, end), 0, () => here++);
-    attributes(here);
-  }, true);
+  scanTags(src, () => elements(++count), true);
 }
 
 /** Every element of the root (or of the whole part) with its depth and where the text inside its `<` and `>` starts and ends. */
@@ -307,7 +292,7 @@ function scanTags(src: string, tag: (depth: number, start: number, end: number) 
     if (lt < 0) return;
     i = lt;
     if (src.startsWith("<!--", i)) {
-      const end = src.indexOf("-->", i);
+      const end = src.indexOf("-->", i + 4); // `<!-->` only begins one
       i = end < 0 ? n : end + 3;
       continue;
     }
@@ -369,7 +354,7 @@ function walk(
   while (i < n) {
     if (src[i] === "<") {
       if (src.startsWith("<!--", i)) {
-        const end = src.indexOf("-->", i);
+        const end = src.indexOf("-->", i + 4); // `<!-->` only begins one
         i = end < 0 ? n : end + 3;
         continue;
       }

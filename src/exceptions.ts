@@ -47,7 +47,8 @@ export type ReadLimitName =
   | "maxColumnDefinitions"
   | "maxSheets"
   | "maxElements"
-  | "maxAttributes";
+  | "maxAttributes"
+  | "maxNamespaceLookups";
 
 const LIMIT_WORDS: Record<ReadLimitName, [string, string, string, string]> = {
   maxRows: ["a sheet has", "row", "rows", ""],
@@ -62,6 +63,7 @@ const LIMIT_WORDS: Record<ReadLimitName, [string, string, string, string]> = {
   maxSheets: ["the workbook has", "sheet", "sheets", ""],
   maxElements: ["one part has at least", "XML element", "XML elements", "at least "],
   maxAttributes: ["one XML element has", "attribute", "attributes", ""],
+  maxNamespaceLookups: ["the workbook takes at least", "namespace lookup", "namespace lookups", "at least "],
 };
 
 /** 1234567 -> "1,234,567", as PHP's number_format() writes it, in any locale. */
@@ -246,6 +248,18 @@ export class UnsupportedFormatException extends Error {
   static refusedPart(path: string | null = null): UnsupportedFormatException {
     return new UnsupportedFormatException(
       `[holy-sheet] cannot read ${path ?? "this file"}: one of its XML parts carries a DOCTYPE, which no spreadsheet part has`,
+      path,
+    );
+  }
+
+  /**
+   * A part is in an encoding no spreadsheet program writes, so what it holds
+   * cannot be counted before it is parsed. Mirrors PHP
+   * `UnsupportedFormatException::unreadableEncoding`.
+   */
+  static unreadableEncoding(path: string | null = null): UnsupportedFormatException {
+    return new UnsupportedFormatException(
+      `[holy-sheet] cannot read ${path ?? "this file"}: one of its XML parts is in an encoding that spreadsheet files do not use`,
       path,
     );
   }

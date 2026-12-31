@@ -114,9 +114,13 @@ export function filesView(files: Record<string, Uint8Array>): PackageView {
 export function sourceKind(zip: PackageView, limits: ReadLimits = ReadLimits.from()): SourceKind {
   const types = zip.read("[Content_Types].xml");
   if (types !== null) {
-    count(types, limits);
     // Reading this as merely unparsable would make the package a plain document,
     // and every declaration in it would go unchecked.
+    try {
+      limits.elements(decodePart(types), types);
+    } catch (error) {
+      throw error instanceof UnsupportedFormatException ? UnsupportedFormatException.refusedDeclaration() : error;
+    }
     if (partIsRefused(types)) throw UnsupportedFormatException.refusedDeclaration();
     return ooxmlKind(zip, types);
   }
@@ -137,7 +141,9 @@ export function convert(bytes: Uint8Array, to: SourceKind | null = null): Uint8A
   // A real copy: a Node Buffer's slice() is a VIEW (readFileSync hands those
   // back), so without this the archive's "own" bytes alias the caller's.
   const zip = SourceArchive.open(new Uint8Array(bytes));
-  const kind = sourceKind(zip);
+  // One count for all that is parsed below, a part once for each time.
+  const limits = ReadLimits.from();
+  const kind = sourceKind(zip, limits);
   const target: SourceKind = to ?? (kind === TEMPLATE ? DOCUMENT : TEMPLATE);
   if (target === kind) throw new OfficeTemplateRefused(`already_${kind}`);
 
@@ -145,6 +151,7 @@ export function convert(bytes: Uint8Array, to: SourceKind | null = null): Uint8A
   const types = zip.read("[Content_Types].xml");
   const mimetypeBytes = zip.read("mimetype");
   if (types !== null) {
+    limits.elements(decodePart(types), types);
     const declared = declarations(types);
     if (declared === null) throw new OfficeTemplateRefused("not_convertible");
     if (hasVba(zip, declared) || typesOf(declared, OWN.part).includes(OWN.macroDocument)) {
@@ -167,6 +174,7 @@ export function convert(bytes: Uint8Array, to: SourceKind | null = null): Uint8A
     replacements.set("mimetype", fromLatin1(value));
     const manifest = zip.read("META-INF/manifest.xml");
     if (manifest !== null) {
+      limits.elements(decodePart(manifest), manifest);
       const rewritten = rewriteManifestRoot(latin1(manifest), from, value);
       if (rewritten !== null) replacements.set("META-INF/manifest.xml", fromLatin1(rewritten));
     }
@@ -175,7 +183,7 @@ export function convert(bytes: Uint8Array, to: SourceKind | null = null): Uint8A
   }
 
   const out = rebuild(zip, replacements);
-  if (sourceKind(SourceArchive.open(out)) !== target) {
+  if (sourceKind(SourceArchive.open(out), limits) !== target) {
     throw new Error("Template conversion did not produce the requested kind.");
   }
   return out;
@@ -209,7 +217,10 @@ function odfKind(zip: PackageView, mimetype: string, limits: ReadLimits): Source
     }
     return DOCUMENT;
   }
-  for (const part of ["content.xml", "META-INF/manifest.xml"]) count(zip.read(part), limits);
+  for (const part of ["content.xml", "META-INF/manifest.xml"]) {
+    const xml = zip.read(part);
+    if (xml !== null) limits.elements(decodePart(xml), xml);
+  }
   const content = dom(zip.read("content.xml"));
   const body = content !== null ? firstByLocalName(content, "body") : null;
   const first = body?.children[0] ?? null;
@@ -219,16 +230,6 @@ function odfKind(zip: PackageView, mimetype: string, limits: ReadLimits): Source
     throw new OfficeTemplateRefused("family_mismatch");
   }
   return TEMPLATE;
-}
-
-/** Refuse a part with more elements than the read limits allow, before it is parsed. A part with a DOCTYPE is refused by whatever reads it. */
-function count(xml: Uint8Array | null, limits: ReadLimits): void {
-  if (xml === null) return;
-  try {
-    limits.elements(decodePart(xml));
-  } catch (error) {
-    if (!(error instanceof UnsupportedFormatException)) throw error;
-  }
 }
 
 /** Every content-type declaration as [ASCII-lowercased part name or `*.ext`, type], by local name. */

@@ -42,7 +42,7 @@ export class XlsxReader {
     const getText = (name: string): string | null => {
       if (!files[name]) return null;
       const text = decodePart(files[name]);
-      if (counted.part(name, text, files[name].length)) again.add(name);
+      if (counted.part(name, text, files[name])) again.add(name);
       return text;
     };
 
