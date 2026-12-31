@@ -9,7 +9,7 @@ const fixture = process.env.HOLY_SHEET_PHP_SRC
   ? join(process.env.HOLY_SHEET_PHP_SRC, "..", "tests/fixtures/merged-regions/cases.json")
   : join(__dirname, "../../holy-sheet/tests/fixtures/merged-regions/cases.json");
 const cases = JSON.parse(readFileSync(fixture, "utf8")).cases;
-if (cases.length !== 34) throw new Error("The shared merged-region inventory changed.");
+if (cases.length !== 40) throw new Error("The shared merged-region inventory changed.");
 type Case = { what: string; schema: any; errors: any[] };
 
 describe("merged regions", () => {

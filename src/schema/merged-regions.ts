@@ -7,7 +7,9 @@ type Problem = [string, string, string, unknown, string];
 /** The same merge-address contract at validation and at reader export. */
 export class MergedRegions {
   static isAddress(value: unknown): boolean {
-    const cell = typeof value === "string" ? CellAddress.parse(value) : null;
+    // Check the literal A1 spelling before the runtimes trim or uppercase it.
+    if (typeof value !== "string" || value.length > 40 || /^[A-Za-z]+[0-9]+$/.exec(value)?.[0] !== value) return false;
+    const cell = CellAddress.parse(value);
     return cell !== null && cell[0] <= 16383 && cell[1] >= 1 && cell[1] <= 1048576;
   }
 
