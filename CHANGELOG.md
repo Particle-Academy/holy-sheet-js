@@ -10,6 +10,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Worksheet parts over 16 MiB use less peak memory by validating first, then releasing each cell and row as it is read. Limits, refusal messages and returned values stay the same. **Consumer action:** none.
+
 ## [2.19.0] - 2026-12-31
 
 ### Security
