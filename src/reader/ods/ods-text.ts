@@ -74,16 +74,12 @@ function walk(node: XmlNode, state: State): void {
 }
 
 function appendCharacters(state: State, chars: string): void {
-  for (let i = 0; i < chars.length; i++) {
-    const c = chars[i]!;
-    if (c === " " || c === "\t" || c === "\n" || c === "\r") {
-      if (!state.ignoreSpace) {
-        state.out += " ";
-        state.ignoreSpace = true;
-      }
-      continue;
-    }
-    state.out += c;
-    state.ignoreSpace = false;
+  // Bound temporary replacements and append whole runs, not a rope per letter.
+  for (let at = 0; at < chars.length; at += 65536) {
+    let chunk = chars.slice(at, at + 65536).replace(/[ \t\n\r]+/g, " ");
+    if (state.ignoreSpace && chunk.startsWith(" ")) chunk = chunk.slice(1);
+    if (chunk === "") continue;
+    state.out += chunk;
+    state.ignoreSpace = chunk.endsWith(" ");
   }
 }

@@ -47,6 +47,9 @@ and are exported from `src/index.ts`.
 
 Not ported, deliberately: PHP's `Laravel/`, `Toolkit/` and `Schema\Dumper`.
 
+
+The ODS reader enables an aggregate `OdsBudget` before template classification. It counts elements and attributes in each unique parsed part before any tree; malformed markup is scanned conservatively in linear steps. Its fixed `maxOdsElements` and `maxOdsAttributes` defaults are separate from XLSX and do not grow with archive byte limits. Keep the three counters and `reader-ods-shapes.json` in step.
+
 ## Invariants
 
 **`VERSION` in `src/agent.ts` must equal `package.json`'s `version`.**

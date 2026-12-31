@@ -77,12 +77,13 @@ export class OdsReader {
    * table of that name; an unknown name throws SheetNotFoundException.
    */
   readFiles(files: Record<string, Uint8Array>, only: string | null = null, limits: ReadLimits | null = null): Workbook {
-    const counted = (this.limits = limits ?? ReadLimits.from());
+    const counted = (this.limits = (limits ?? ReadLimits.from()).forOds());
     const kind = sourceKind(filesView(files), counted);
     const getText = (name: string, mixed = false): string | null => {
       if (!files[name]) return null;
       const text = decodePart(files[name]);
       counted.part(name, text, files[name], mixed);
+      counted.odsPart(name, files[name]);
       return text;
     };
 

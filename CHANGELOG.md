@@ -10,6 +10,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- ODS reads now refuse more than 2,500,000 XML elements or 4,000,000 XML attributes across parsed parts before building trees, including template classification. **Consumer action:** trusted files above these defaults need explicit `limits.maxOdsElements` / `limits.maxOdsAttributes` overrides. XLSX defaults and the existing repeat limits are unchanged.
+
+### Fixed
+
+- Reading long ODS text retains bounded chunks instead of one allocation per character; text, whitespace and mixed-content order are unchanged. **Consumer action:** none.
+
 ### Changed
 
 - Large worksheet reads use less peak memory by validating first, then releasing each cell and row as it is read. Limits, refusal messages and returned values stay the same. **Consumer action:** none.

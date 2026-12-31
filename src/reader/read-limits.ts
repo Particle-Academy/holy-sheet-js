@@ -3,6 +3,7 @@ import { phpTrim, utf8Length } from "../util";
 import { CellAddress } from "../workbook/cell-address";
 import { DEFAULT_ARCHIVE_LIMITS, resolveArchiveLimits, type ArchiveLimits } from "../zip/source-archive";
 import { checkTags } from "../zip/tag-limit";
+import { OdsBudget } from "../zip/ods-budget";
 import { StructureCount } from "./structure-count";
 import { countXml, scanXml } from "./xml";
 
@@ -30,6 +31,10 @@ export interface ReadLimitOptions {
   maxStructureElements?: number;
   /** XML elements of one part, whether the read uses them or not. */
   maxElements?: number;
+  /** XML elements in all unique parsed ODS parts, before any tree. Independent of XLSX. */
+  maxOdsElements?: number;
+  /** Attributes in all unique parsed ODS parts, namespace declarations included. */
+  maxOdsAttributes?: number;
   /** Attributes of one XML element. */
   maxAttributes?: number;
   /** Namespace declarations in scope, added up over the XML elements and attributes of the file. */
@@ -59,6 +64,8 @@ export const DEFAULT_READ_LIMITS: Readonly<Required<ReadLimitOptions>> = Object.
   maxStyles: 50000,
   maxStructureElements: 500000,
   maxElements: 8388608,
+  maxOdsElements: 2500000,
+  maxOdsAttributes: 4000000,
   maxAttributes: 256,
   maxNamespaceLookups: 268435456,
 });
@@ -88,6 +95,11 @@ const LEAST_REUSED_BYTES = 4096;
  * @internal one instance per read; it carries the running cell count
  */
 export class ReadLimits {
+  private ods: OdsBudget | null = null;
+
+  forOds(): this { this.ods ??= new OdsBudget(this.limits); return this; }
+  odsPart(name: string, xml: Uint8Array): void { this.ods?.check(xml, name); }
+
   private cells = 0;
   private validations = 0;
   private repeatedCellCount = 0;

@@ -225,6 +225,7 @@ function odfKind(zip: PackageView, mimetype: string, limits: ReadLimits): Source
       limits.elements(text, xml);
       limits.stylesPart(part, text);
     } else limits.declaration(text, xml);
+    limits.odsPart(part, xml);
   }
   const content = dom(zip.read("content.xml"));
   const body = content !== null ? firstByLocalName(content, "body") : null;
