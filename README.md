@@ -161,6 +161,12 @@ part's text before it is parsed, and the cell count stops the moment it passes
 at the defaults in 0.03 s at a 100 MiB process peak; with the part limits raised
 and `maxCells` at 1,000,000, refused in 3.9 s at 601 MiB.
 
+**Need less memory? Lower `maxPartBytes`.** It bounds what one sheet costs:
+a sheet that fills a whole 64 MiB part takes about 1.2 GB here and about 2 GB in
+PHP. The peak falls roughly in step with the limit:
+`limits: { maxPartBytes: 16 * 1048576 }` for about a quarter of it. What the sheets of a
+workbook come to together is held by `maxExpandedBytes`.
+
 **This port's hard ceiling: one part of at most 536,870,888 characters.** That
 is V8's longest string, and a part must be one string to be parsed, so no limit
 raises it. A part past it is refused as `ArchiveRefused` (`archive_limit`,
