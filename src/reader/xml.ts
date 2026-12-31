@@ -264,6 +264,41 @@ export function parseXml(src: string, options: ParseXmlOptions = {}): XmlNode | 
 }
 
 /**
+ * A worksheet's metadata with each cell delivered and released as it closes.
+ * Uses the same walk twice: first to preserve all refusal/malformed behaviour
+ * before a caller charges repeated strings, then to collect cells. Neither
+ * pass retains a whole row. No browser-specific or Node-specific parser.
+ * @internal
+ */
+export function parseWorksheet(src: string, cell: (node: XmlNode) => void): XmlNode | null {
+  const checked = walk(src, {}, (_node, parents) => parents.length === 1);
+  if (checked.doctype) throw UnsupportedFormatException.refusedPart();
+  if (!checked.root) return null;
+  let firstData: XmlNode | undefined;
+  const streamed = walk(src, {}, (node, parents) => {
+    if (parents[0]?.children[0] !== parents[1]) return true;
+    const data = parents[2];
+    if (!firstData) {
+      if (data?.name === "sheetData") firstData = el(parents[1], "sheetData");
+      else if (parents.length === 2 && node.name === "sheetData") firstData = node;
+    }
+    const ownData = data !== undefined && data === firstData;
+    if (parents.length === 4 && ownData && parents[3]!.name === "row" && node.name === "c") {
+      cell(node);
+      return false;
+    }
+    if (parents.length === 3 && ownData && node.name === "row") {
+      node.children = NO_CHILDREN;
+      node.text = "";
+      return node.attrs["ht"] !== undefined;
+    }
+    return true;
+  });
+  if (streamed.doctype) throw UnsupportedFormatException.refusedPart();
+  return streamed.root;
+}
+
+/**
  * Stream a part's elements without building nodes: `visit(depth, name, attrs)`
  * for every element of the root (depth 0) down to `maxDepth`, by local name,
  * with attributes parsed only for those. Deeper tags are only stepped over.
@@ -351,6 +386,7 @@ function scanTags(src: string, tag: (depth: number, start: number, end: number) 
 function walk(
   src: string,
   options: ParseXmlOptions = {},
+  onClosed?: (node: XmlNode, parents: readonly XmlNode[]) => boolean,
 ): { root: XmlNode | null; refused: boolean; doctype?: boolean } {
   const namespaces = options.namespaces === true;
   let i = 0;
@@ -359,6 +395,11 @@ function walk(
   if (namespaces) root.content = [];
   const stack: XmlNode[] = [root];
   const scope = new NamespaceScope();
+
+  const closed = onClosed ? (node: XmlNode): void => {
+    const parent = stack[stack.length - 1]!;
+    if (!onClosed(node, stack) && parent.children[parent.children.length - 1] === node) parent.children.pop();
+  } : null;
 
   const appendText = (text: string): void => {
     const top = stack[stack.length - 1]!;
@@ -396,8 +437,9 @@ function walk(
       if (src[i + 1] === "/") {
         const end = src.indexOf(">", i);
         if (stack.length > 1) {
-          stack.pop();
+          const node = stack.pop()!;
           if (namespaces) scope.close();
+          closed?.(node);
         }
         i = end < 0 ? n : end + 1;
         continue;
@@ -422,8 +464,9 @@ function walk(
       }
       if (!selfClosing) {
         stack.push(node);
-      } else if (namespaces) {
-        scope.close();
+      } else {
+        if (namespaces) scope.close();
+        closed?.(node);
       }
       i = end + 1;
     } else {
@@ -434,6 +477,9 @@ function walk(
     }
   }
 
+  // The existing reader also keeps an unclosed tree. Finish callbacks in the
+  // same inside-out order without making that input stricter than before.
+  if (closed) while (stack.length > 1) closed(stack.pop()!);
   return { root: root.children[0] ?? null, refused: false };
 }
 

@@ -7,7 +7,7 @@ import { Sheet, type PrintSetup } from "../workbook/sheet";
 import { parseDataValidations, type DefinedNames } from "./data-validations-parser";
 import { textBytes, type ReadLimits } from "./read-limits";
 import { renderSi } from "./shared-strings-parser";
-import { at, el, els, parseXml, type XmlNode } from "./xml";
+import { at, el, els, parseXml, parseWorksheet, type XmlNode } from "./xml";
 
 /** Parses one xl/worksheets/sheetN.xml → Sheet. Mirrors PHP `WorksheetParser`. */
 export const WorksheetParser = {
@@ -28,10 +28,16 @@ export const WorksheetParser = {
     // Counted while streaming, BEFORE the parse builds the tree: a limit checked
     // on the parsed part would come after the memory was spent.
     limits?.worksheetPart(worksheetXml, again);
-    const xml = parseXml(worksheetXml);
+    const large = worksheetXml.length > 16 * 1024 * 1024;
+    const streamedCells = new Map<string, Cell>();
+    const sizes: number[] = [];
+    const xml = large ? parseWorksheet(worksheetXml, (node) => {
+      const cell = parseCell(node, stylesIndex, comments, sharedStrings, limits, sizes);
+      if (cell) streamedCells.set(cell.address, cell);
+    }) : parseXml(worksheetXml);
     if (!xml) return new Sheet(name);
 
-    const cells = parseCells(xml, stylesIndex, comments, sharedStrings, limits);
+    const cells = large ? streamedCells : parseCells(xml, stylesIndex, comments, sharedStrings, limits);
     const merges = parseMerges(xml);
     const columnWidths = parseColumnWidths(xml);
     const [frozenRows, frozenCols] = parseFrozen(xml);
@@ -120,40 +126,53 @@ function parseCells(
 
   for (const row of els(sheetData, "row")) {
     for (const c of els(row, "c")) {
-      const address = c.attrs["r"] ?? "";
-      if (address === "") continue;
-
-      const type = c.attrs["t"] ?? "n";
-      const styleIdx = c.attrs["s"] !== undefined ? parseInt(c.attrs["s"], 10) : 0;
-      const format = stylesIndex[styleIdx] ?? null;
-
-      let formula: string | null = null;
-      let cachedValue: CellPrimitive = null;
-      let value: CellPrimitive = null;
-
-      const f = el(c, "f");
-      const v = el(c, "v");
-      if (f) {
-        formula = f.text;
-        cachedValue = v ? coerceValue(v.text, type) : null;
-      } else if (type === "inlineStr" && el(c, "is") && (el(el(c, "is"), "t") || el(el(c, "is"), "r"))) {
-        // A rich inline string holds runs, not one <t>; it read as null until
-        // the runs were joined as a shared string's are (PHP 2.11.5).
-        value = renderSi(el(c, "is")!);
-      } else if (type === "s" && v) {
-        const idx = parseInt(v.text, 10);
-        value = sharedStrings[idx] ?? "";
-        // Text the file has once and every one of these cells has again.
-        if (value !== "") limits?.repeatedText((sizes[idx] ??= textBytes(value)));
-      } else if (v) {
-        value = coerceValue(v.text, type);
-      }
-
-      const comment = comments[address] ?? null;
-      cells.set(address, new Cell(address, value, formula, format, comment, cachedValue));
+      const cell = parseCell(c, stylesIndex, comments, sharedStrings, limits, sizes);
+      if (cell) cells.set(cell.address, cell);
     }
   }
   return cells;
+}
+
+/** One conversion shared by the small tree and the streaming reader. */
+function parseCell(
+  c: XmlNode,
+  stylesIndex: (CellFormat | null)[],
+  comments: Record<string, CellComment>,
+  sharedStrings: string[],
+  limits: ReadLimits | null,
+  sizes: number[],
+): Cell | null {
+  const address = c.attrs["r"] ?? "";
+  if (address === "") return null;
+
+  const type = c.attrs["t"] ?? "n";
+  const styleIdx = c.attrs["s"] !== undefined ? parseInt(c.attrs["s"], 10) : 0;
+  const format = stylesIndex[styleIdx] ?? null;
+
+  let formula: string | null = null;
+  let cachedValue: CellPrimitive = null;
+  let value: CellPrimitive = null;
+
+  const f = el(c, "f");
+  const v = el(c, "v");
+  if (f) {
+    formula = f.text;
+    cachedValue = v ? coerceValue(v.text, type) : null;
+  } else if (type === "inlineStr" && el(c, "is") && (el(el(c, "is"), "t") || el(el(c, "is"), "r"))) {
+    // A rich inline string holds runs, not one <t>; it read as null until
+    // the runs were joined as a shared string's are (PHP 2.11.5).
+    value = renderSi(el(c, "is")!);
+  } else if (type === "s" && v) {
+    const idx = parseInt(v.text, 10);
+    value = sharedStrings[idx] ?? "";
+    // Text the file has once and every one of these cells has again.
+    if (value !== "") limits?.repeatedText((sizes[idx] ??= textBytes(value)));
+  } else if (v) {
+    value = coerceValue(v.text, type);
+  }
+
+  const comment = comments[address] ?? null;
+  return new Cell(address, value, formula, format, comment, cachedValue);
 }
 
 function coerceValue(raw: string, type: string): CellPrimitive {
