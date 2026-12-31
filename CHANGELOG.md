@@ -10,6 +10,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- The shared guide clarifies the host's choice between contents and local files.
+  This package's content-only APIs keep their existing behavior; there is no
+  new source option or runtime change here.
+
 ### Fixed
 
 - `write()` now refuses malformed `mergedRegions` before writing instead of

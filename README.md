@@ -1,5 +1,10 @@
 # @particle-academy/holy-sheet
 
+For uploaded workbooks, pass bytes to this engine's readers. `fromCsv` takes
+CSV text itself, never a filename. These content-only APIs do not guess local
+paths; the shared guide's explicit source option concerns the PHP reader and
+Python CSV reader.
+
 [![Fancified](art/fancified.svg)](https://particle.academy)
 
 Zero-dependency, **isomorphic** (browser + Node) `.xlsx` writer + reader +
