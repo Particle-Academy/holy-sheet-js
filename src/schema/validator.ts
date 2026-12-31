@@ -312,7 +312,8 @@ export class Validator {
       errors.push(...validateCharts(sheet.charts, path, typeof sheet.name === "string" ? sheet.name : ""));
     }
 
-    if (Object.prototype.hasOwnProperty.call(sheet, "mergedRegions")) {
+    // Null is no merges, as it always was.
+    if (sheet.mergedRegions !== undefined && sheet.mergedRegions !== null) {
       for (const [sub, expected, got, value, hint] of MergedRegions.problems(sheet.mergedRegions)) {
         errors.push(error(`${path}.mergedRegions${sub}`, expected, got, value, hint));
       }
