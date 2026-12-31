@@ -79,20 +79,20 @@ export class OdsReader {
   readFiles(files: Record<string, Uint8Array>, only: string | null = null, limits: ReadLimits | null = null): Workbook {
     const counted = (this.limits = limits ?? ReadLimits.from());
     const kind = sourceKind(filesView(files), counted);
-    const getText = (name: string): string | null => {
+    const getText = (name: string, mixed = false): string | null => {
       if (!files[name]) return null;
       const text = decodePart(files[name]);
-      counted.part(name, text, files[name]);
+      counted.part(name, text, files[name], mixed);
       return text;
     };
 
-    const content = getText("content.xml");
+    const content = getText("content.xml", true);
     if (content === null) throw new Error("[holy-sheet] missing content.xml");
-    // Its automatic styles, counted before the parse builds them.
+    // Its automatic styles and its structure, counted before the parse builds them.
     counted.stylesPart("content.xml", content);
     const contentDoc = parseXml(content, { namespaces: true });
     if (!contentDoc) throw new Error("[holy-sheet] failed to parse content.xml");
-    const stylesText = getText("styles.xml");
+    const stylesText = getText("styles.xml", true);
     if (stylesText !== null) counted.stylesPart("styles.xml", stylesText);
     const stylesDoc = stylesText === null ? null : parseXml(stylesText, { namespaces: true });
 

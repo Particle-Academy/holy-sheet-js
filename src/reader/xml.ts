@@ -56,6 +56,19 @@ function localName(name: string): string {
   return idx >= 0 ? name.slice(idx + 1) : name;
 }
 
+/** The local name of the tag whose inside is `src` from `start` to `end`, as `parseTag` reads it. */
+function tagName(src: string, start: number, end: number): string {
+  while (start < end && isSpace(src.charCodeAt(start))) start++;
+  let i = start;
+  let local = -1;
+  for (; i < end; i++) {
+    const code = src.charCodeAt(i);
+    if (code === 58 && local < 0) local = i + 1;
+    else if (isSpace(code)) break;
+  }
+  return src.slice(local < 0 ? start : local, i);
+}
+
 function unescapeXml(s: string): string {
   if (s.indexOf("&") < 0) return s;
   return s.replace(/&(#x?[0-9a-fA-F]+|\w+);/g, (m, ent: string) => {
@@ -258,13 +271,16 @@ export function parseXml(src: string, options: ParseXmlOptions = {}): XmlNode | 
  * build; it is how a read counts a part BEFORE the parse that holds all of it
  * (a 275 MB worksheet parses into about 6 GB of nodes). A DOCTYPE before the
  * root throws, as `parseXml` does; any other declaration ends the scan.
+ * `every(depth, name)` is called first, for each element however deep.
  */
 export function scanXml(
   src: string,
   maxDepth: number,
   visit: (depth: number, name: string, attrs: Record<string, string>) => void,
+  every?: (depth: number, name: string) => void,
 ): void {
   scanTags(src, (depth, start, end) => {
+    every?.(depth, tagName(src, start, end));
     if (depth > maxDepth) return;
     const { name, attrs } = parseTag(src.slice(start, end));
     visit(depth, localName(name), attrs);

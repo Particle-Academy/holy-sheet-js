@@ -110,6 +110,15 @@ so keep the two in step. A part too long for one V8 string (536,870,888
 characters) is refused in `decodeOrNull` as a typed `archive_limit`; no limit
 raises that ceiling.
 
+**Everything that is not a cell, a string or a style is counted by `src/reader/structure-count.ts`.**
+Its tables name the elements a reader expects in each place and are the same in all
+three ports; an element that is not in them, a second one where one is expected, and
+anything inside those count toward `maxStructureElements`. When the reader starts to
+read a new element of a sheet, a string or a style, add it to the tables in all three
+ports, or an ordinary file will be charged for it. A new part goes through
+`ReadLimits.part()` before it is parsed. The shared cases are `structureLimits` in the PHP
+repo's `read-options/cases.json`.
+
 **Relationship targets resolve per OPC, in one place.** `RelsParser.resolve(source,
 target)`: relative to the directory of the part that OWNS the relationship, or
 package-absolute when the target starts with `/` (openpyxl and LibreOffice write

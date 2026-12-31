@@ -24,7 +24,7 @@ interface BorderRec {
 export const StylesParser = {
   /** The styles are counted before any is built (`maxStyles`). */
   parse(stylesXml: string, limits: ReadLimits | null = null): (CellFormat | null)[] {
-    limits?.stylesPart("styles", stylesXml);
+    limits?.stylesPart("styles", stylesXml, "styles");
     const xml = parseXml(stylesXml);
     if (!xml) return [];
 

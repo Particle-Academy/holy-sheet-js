@@ -12,21 +12,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
-- **BREAKING (in a minor): a workbook may define at most 50,000 styles.** A small
-  crafted `.xlsx` or `.ods` could define any number of them, and each was built
-  whether a cell used it or not, so one upload could take all the memory of the
-  process that read it. The new limit, `maxStyles` in `limits`, is one total over
-  a workbook's style lists: cell formats, cell style formats, named styles, fonts,
-  fills, borders, number formats and differential formats, or the common and
-  automatic styles of an `.ods`. They are counted before one is built, on every
-  way a file is read and when an `.ots` is
-  converted. A file past the limit is a `ReadLimitExceeded` that
-  names it. **Who must act:** upgrade if you read files from other people; there is
-  nothing to set. An ordinary workbook is far below the limit. If one you trust is
-  refused, raise the limit for that read: `Agent.read(bytes, { limits: { maxStyles: 200_000 } })`.
-- The shared guide clarifies the host's choice between contents and local files.
-  This package's content-only APIs keep their existing behavior; there is no
-  new source option or runtime change here.
+- **BREAKING (in a minor): a workbook may define at most 50,000 styles.** The reader
+  built every style a file defines, used or not, without a limit, so a small file
+  from a stranger could use up the server's memory. Now the styles are counted
+  first (fonts, fills, borders, number formats, cell formats and named styles
+  together), and a file over the new limit `maxStyles` is refused with
+  `ReadLimitExceeded` before they are built.
+  **Consumer action:** upgrade if you read files from other people; there is nothing
+  to set. If a workbook you trust is refused, raise the limit for that read:
+  `Agent.read(bytes, { limits: { maxStyles: 200_000 } })`.
+- **BREAKING (in a minor): a workbook may hold at most 500,000 elements that are not
+  cells, strings or styles.** Defined names, comments, hyperlinks, data validations,
+  conditional formats, drawings, charts and content the reader does not know had no
+  total, and used memory the same way. Now they are counted together, for the whole
+  workbook, before they are built, and a file over the new limit
+  `maxStructureElements` is refused with `ReadLimitExceeded`. Cells do not count, so
+  a sheet full of data is not affected. A workbook of 50 sheets with 5,000 comments,
+  10,000 hyperlinks and 20 charts of 5,000 points each reads as before.
+  **Consumer action:** upgrade if you read files from other people; there is nothing
+  to set. If a workbook you trust is refused, raise the limit for that read:
+  `Agent.read(bytes, { limits: { maxStructureElements: 2_000_000 } })`.
+- **No change here from the new `source` option of the PHP and Python packages.** It
+  tells their readers whether they are given contents or a file name. `Agent.read()`
+  takes only bytes, so it never guesses; the shared agent guide describes the option.
+  **Consumer action:** none.
 
 ### Fixed
 

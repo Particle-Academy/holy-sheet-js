@@ -39,10 +39,11 @@ export class XlsxReader {
     const counted = limits;
     /** The parts read more than once: what they hold is there again for a few bytes. */
     const again = new Set<string>();
-    const getText = (name: string): string | null => {
+    /** `mixed`: a part whose own parser counts what in it is structure (`ReadLimits.part`). */
+    const getText = (name: string, mixed = false): string | null => {
       if (!files[name]) return null;
       const text = decodePart(files[name]);
-      if (counted.part(name, text, files[name])) again.add(name);
+      if (counted.part(name, text, files[name], mixed)) again.add(name);
       return text;
     };
 
@@ -54,8 +55,8 @@ export class XlsxReader {
     const workbookRels = workbookRelsXml ? RelsParser.parse(workbookRelsXml) : {};
 
     /** A part a relationship points at. Missing, it throws: a part skipped silently is how a workbook read as having no sheets. */
-    const requirePart = (part: string, source: string, relId: string): string => {
-      const text = getText(part);
+    const requirePart = (part: string, source: string, relId: string, mixed = false): string => {
+      const text = getText(part, mixed);
       if (text === null) throw new MissingPartException(part, source, relId);
       return text;
     };
@@ -67,10 +68,10 @@ export class XlsxReader {
     const workbookPart = (type: string, fallback: string): string | null => {
       for (const [id, rel] of Object.entries(workbookRels)) {
         if (!RelsParser.isExternal(rel) && rel.Type.endsWith("/" + type)) {
-          return requirePart(RelsParser.resolve(workbookPath, rel.Target), workbookPath, id);
+          return requirePart(RelsParser.resolve(workbookPath, rel.Target), workbookPath, id, true);
         }
       }
-      return getText(fallback);
+      return getText(fallback, true);
     };
 
     const stylesXml = workbookPart("styles", "xl/styles.xml");
@@ -111,7 +112,7 @@ export class XlsxReader {
       if (sheetRel === undefined || RelsParser.isExternal(sheetRel)) throw new MissingPartException(null, workbookPath, rId);
 
       const sheetPath = RelsParser.resolve(workbookPath, sheetRel.Target);
-      const worksheetXml = requirePart(sheetPath, workbookPath, rId);
+      const worksheetXml = requirePart(sheetPath, workbookPath, rId, true);
 
       // The sheet's own rels part sits beside it, named after its actual part,
       // not after its position in the tab strip (sheet3.xml can be the first tab).

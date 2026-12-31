@@ -1,13 +1,15 @@
 # Using @particle-academy/holy-sheet — guide for agents
 
+How an agent installs and uses this package in a consumer app. What the package
+is, is in [README.md](./README.md). Notes for working ON this repo's code are in
+[CONTRIBUTING.md](./CONTRIBUTING.md).
+
+## Reading user-supplied contents
+
 For uploaded workbooks, pass bytes to this engine's readers. `fromCsv` takes
 CSV text itself, never a filename. These content-only APIs do not guess local
 paths; the shared guide's explicit source option concerns the PHP reader and
 Python CSV reader.
-
-How an agent installs and uses this package in a consumer app. What the package
-is, is in [README.md](./README.md). Notes for working ON this repo's code are in
-[CONTRIBUTING.md](./CONTRIBUTING.md).
 
 ## Install
 

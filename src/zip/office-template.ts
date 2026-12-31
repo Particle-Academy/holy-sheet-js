@@ -117,7 +117,7 @@ export function sourceKind(zip: PackageView, limits: ReadLimits = ReadLimits.fro
     // Reading this as merely unparsable would make the package a plain document,
     // and every declaration in it would go unchecked.
     try {
-      limits.elements(decodePart(types), types);
+      limits.declaration(decodePart(types), types);
     } catch (error) {
       throw error instanceof UnsupportedFormatException ? UnsupportedFormatException.refusedDeclaration() : error;
     }
@@ -151,7 +151,7 @@ export function convert(bytes: Uint8Array, to: SourceKind | null = null): Uint8A
   const types = zip.read("[Content_Types].xml");
   const mimetypeBytes = zip.read("mimetype");
   if (types !== null) {
-    limits.elements(decodePart(types), types);
+    limits.declaration(decodePart(types), types);
     const declared = declarations(types);
     if (declared === null) throw new OfficeTemplateRefused("not_convertible");
     if (hasVba(zip, declared) || typesOf(declared, OWN.part).includes(OWN.macroDocument)) {
@@ -174,7 +174,7 @@ export function convert(bytes: Uint8Array, to: SourceKind | null = null): Uint8A
     replacements.set("mimetype", fromLatin1(value));
     const manifest = zip.read("META-INF/manifest.xml");
     if (manifest !== null) {
-      limits.elements(decodePart(manifest), manifest);
+      limits.declaration(decodePart(manifest), manifest);
       const rewritten = rewriteManifestRoot(latin1(manifest), from, value);
       if (rewritten !== null) replacements.set("META-INF/manifest.xml", fromLatin1(rewritten));
     }
@@ -221,8 +221,10 @@ function odfKind(zip: PackageView, mimetype: string, limits: ReadLimits): Source
     const xml = zip.read(part);
     if (xml === null) continue;
     const text = decodePart(xml);
-    limits.elements(text, xml);
-    if (part === "content.xml") limits.stylesPart(part, text);
+    if (part === "content.xml") {
+      limits.elements(text, xml);
+      limits.stylesPart(part, text);
+    } else limits.declaration(text, xml);
   }
   const content = dom(zip.read("content.xml"));
   const body = content !== null ? firstByLocalName(content, "body") : null;

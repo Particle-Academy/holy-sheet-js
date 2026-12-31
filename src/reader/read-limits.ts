@@ -3,6 +3,7 @@ import { phpTrim, utf8Length } from "../util";
 import { CellAddress } from "../workbook/cell-address";
 import { DEFAULT_ARCHIVE_LIMITS, resolveArchiveLimits, type ArchiveLimits } from "../zip/source-archive";
 import { checkTags } from "../zip/tag-limit";
+import { StructureCount } from "./structure-count";
 import { countXml, scanXml } from "./xml";
 
 /** Positive integers keyed by limit name; any subset overrides the defaults. */
@@ -22,6 +23,11 @@ export interface ReadLimitOptions {
   maxSheets?: number;
   /** Entries of the workbook's style lists: cell formats, fonts, fills, borders and the like, or the styles of an `.ods`. */
   maxStyles?: number;
+  /**
+   * XML elements of the workbook that are not cells, strings or styles: defined names, relationships, comments,
+   * hyperlinks, validations, conditional formats, drawings, charts, rows without a cell, elements nobody knows.
+   */
+  maxStructureElements?: number;
   /** XML elements of one part, whether the read uses them or not. */
   maxElements?: number;
   /** Attributes of one XML element. */
@@ -51,6 +57,7 @@ export const DEFAULT_READ_LIMITS: Readonly<Required<ReadLimitOptions>> = Object.
   maxColumnDefinitions: 16384,
   maxSheets: 10000,
   maxStyles: 50000,
+  maxStructureElements: 500000,
   maxElements: 8388608,
   maxAttributes: 256,
   maxNamespaceLookups: 268435456,
@@ -88,6 +95,9 @@ export class ReadLimits {
   private merges = 0;
   /** The styles of each part counted so far, by name. */
   private readonly styles = new Map<string, number>();
+  private structureCount = 0;
+  /** The elements of each part that holds only structure, by name. */
+  private readonly structureOf = new Map<string, number>();
   private reusedBytes = 0;
   private namespaceLookups = 0;
   /** The namespace lookups of each part read so far, by name. */
@@ -162,18 +172,19 @@ export class ReadLimits {
 
   /**
    * Count the styles of a part BEFORE it is parsed, and add them to those of the
-   * workbook's other parts. A part is counted once, however many times it is
+   * workbook's other parts, and with them its elements that are neither styles
+   * nor, in an `.ods`, cells. A part is counted once, however many times it is
    * parsed. Every entry of every list counts, whether the read uses it or not.
    * Mirrors PHP `ReadLimits::stylesPart`.
    */
-  stylesPart(name: string, src: string): void {
+  stylesPart(name: string, src: string, root: "styles" | "ods" = "ods"): void {
     if (this.styles.has(name)) return;
     let count = 0;
     let inList = false;
-    scanXml(src, 2, (depth, element) => {
+    this.counting(root, (every) => scanXml(src, 2, (depth, element) => {
       if (depth === 1) inList = STYLE_LISTS.has(element);
       else if (depth === 2 && inList) count++;
-    });
+    }, every));
     this.styles.set(name, count);
     let all = 0;
     for (const styles of this.styles.values()) all += styles;
@@ -205,8 +216,18 @@ export class ReadLimits {
    * one part) costs its bytes again, and those count against `maxExpandedBytes`
    * as the first reading's did, and its namespace lookups count again. True when
    * it was read before. `src` is the text of `raw`.
+   *
+   * `mixed`: a worksheet, the shared strings, the styles or an `.ods` part, whose
+   * elements are not all structure. `worksheetPart`, `sharedStringsPart` and
+   * `stylesPart` count those that are, and the caller goes on to one of them.
    */
-  part(name: string, src: string, raw: Uint8Array): boolean {
+  part(name: string, src: string, raw: Uint8Array, mixed = false): boolean {
+    const again = this.bytesOf(name, src, raw, mixed);
+    if (!mixed) this.structure(this.structureOf.get(name)!);
+    return again;
+  }
+
+  private bytesOf(name: string, src: string, raw: Uint8Array, mixed: boolean): boolean {
     const again = this.partsRead.get(name);
     if (again !== undefined) {
       this.reusedBytes += Math.max(raw.length, LEAST_REUSED_BYTES);
@@ -215,12 +236,19 @@ export class ReadLimits {
       }
       this.namespaceLookups += again;
       check("maxNamespaceLookups", this.limits.maxNamespaceLookups, this.namespaceLookups);
+      if (!mixed && !this.structureOf.has(name)) this.structureOf.set(name, this.countElements(src, true));
       return true;
     }
     const before = this.namespaceLookups;
-    this.elements(src, raw);
+    const elements = this.nodes(src, raw, !mixed);
+    if (!mixed) this.structureOf.set(name, elements);
     this.partsRead.set(name, this.namespaceLookups - before);
     return false;
+  }
+
+  /** A part that says what the package is, before it is parsed: all of it is structure. */
+  declaration(src: string, raw: Uint8Array): void {
+    this.structure(this.nodes(src, raw, true));
   }
 
   /**
@@ -228,10 +256,41 @@ export class ReadLimits {
    * the file with it, against the limits, before it is parsed. `src` is the text of `raw`.
    */
   elements(src: string, raw: Uint8Array): void {
+    this.nodes(src, raw, false);
+  }
+
+  private nodes(src: string, raw: Uint8Array, structure: boolean): number {
     this.namespaceLookups = checkTags(raw, this.limits.maxAttributes, this.limits.maxNamespaceLookups, this.namespaceLookups);
+    return this.countElements(src, structure);
+  }
+
+  /** The elements of a part, at most those the limits still allow. */
+  private countElements(src: string, structure: boolean): number {
+    const left = structure ? this.limits.maxStructureElements - this.structureCount : Infinity;
+    const most = Math.min(this.limits.maxElements, left);
+    let elements = 0;
     countXml(src, (count) => {
-      if (count > this.limits.maxElements) check("maxElements", this.limits.maxElements, count);
+      elements = count;
+      if (count <= most) return;
+      check("maxElements", this.limits.maxElements, count);
+      this.structure(left + 1);
     });
+    return elements;
+  }
+
+  /** More elements that are neither cells, strings nor styles. */
+  private structure(elements: number): void {
+    const most = this.limits.maxStructureElements;
+    this.structureCount += elements;
+    // One past it, however many more there are: a part that streams is left there too.
+    check("maxStructureElements", most, Math.min(this.structureCount, most + 1));
+  }
+
+  /** Counts the structure of a part while `scan` goes through it. */
+  private counting(root: "sheet" | "strings" | "styles" | "ods", scan: (every: (depth: number, name: string) => void) => void): void {
+    const structure = new StructureCount(root, this.structureCount, this.limits.maxStructureElements);
+    scan((depth, name) => structure.element(depth, name));
+    this.structureCount = structure.total();
   }
 
   /** The cells of one sheet, against what this runtime can hold at any limit. */
@@ -250,7 +309,7 @@ export class ReadLimits {
   /**
    * Count a worksheet part BEFORE it is parsed: the highest row a `<row r>` or
    * a cell uses, the highest column a cell or a `<col max>` uses, and every
-   * `<c>` element. Streams the text (`scanXml`), building no nodes: until
+   * `<c>` element, and with them the elements that are no part of a cell. Streams the text (`scanXml`), building no nodes: until
    * 2.14.0 this walked the parsed tree, so a limit refused a 10,000,000-cell
    * sheet only after the whole tree was built. Matches what the parse reads:
    * the root's first `cols` and `sheetData`, their `col` / `row` children, and
@@ -269,7 +328,7 @@ export class ReadLimits {
     let merges = 0;
     let inside: "cols" | "sheetData" | "mergeCells" | null = null;
     let inRow = false;
-    scanXml(src, 3, (depth, name, attrs) => {
+    this.counting("sheet", (every) => scanXml(src, 3, (depth, name, attrs) => {
       if (depth === 1) {
         inside = null;
         if (name === "cols" && !seenCols) [inside, seenCols] = ["cols", true];
@@ -294,7 +353,7 @@ export class ReadLimits {
         throw new ReadLimitExceeded("maxCells", this.limits.maxCells, cells + this.cells);
       }
       [columns, rows] = this.cellExtent(attrs["r"] ?? "", columns, rows);
-    });
+    }, every));
     this.sheet(rows, columns, cells);
     this.oneSheet(cells);
     if (again) this.repeatedCells(cells);
@@ -305,9 +364,9 @@ export class ReadLimits {
   /** Count a shared-strings part's `si` entries BEFORE it is parsed. Mirrors PHP `ReadLimits::sharedStringsPart`. */
   sharedStringsPart(src: string): void {
     let count = 0;
-    scanXml(src, 1, (depth, name) => {
+    this.counting("strings", (every) => scanXml(src, 1, (depth, name) => {
       if (depth === 1 && name === "si") count++;
-    });
+    }, every));
     this.sharedStrings(count);
   }
 
