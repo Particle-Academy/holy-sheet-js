@@ -88,9 +88,12 @@ export class OdsReader {
 
     const content = getText("content.xml");
     if (content === null) throw new Error("[holy-sheet] missing content.xml");
+    // Its automatic styles, counted before the parse builds them.
+    counted.stylesPart("content.xml", content);
     const contentDoc = parseXml(content, { namespaces: true });
     if (!contentDoc) throw new Error("[holy-sheet] failed to parse content.xml");
     const stylesText = getText("styles.xml");
+    if (stylesText !== null) counted.stylesPart("styles.xml", stylesText);
     const stylesDoc = stylesText === null ? null : parseXml(stylesText, { namespaces: true });
 
     const styles = new OdsStyles(contentDoc, stylesDoc);

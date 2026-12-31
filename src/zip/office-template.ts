@@ -219,7 +219,10 @@ function odfKind(zip: PackageView, mimetype: string, limits: ReadLimits): Source
   }
   for (const part of ["content.xml", "META-INF/manifest.xml"]) {
     const xml = zip.read(part);
-    if (xml !== null) limits.elements(decodePart(xml), xml);
+    if (xml === null) continue;
+    const text = decodePart(xml);
+    limits.elements(text, xml);
+    if (part === "content.xml") limits.stylesPart(part, text);
   }
   const content = dom(zip.read("content.xml"));
   const body = content !== null ? firstByLocalName(content, "body") : null;

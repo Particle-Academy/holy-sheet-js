@@ -74,7 +74,7 @@ export class XlsxReader {
     };
 
     const stylesXml = workbookPart("styles", "xl/styles.xml");
-    const stylesIndex = stylesXml ? StylesParser.parse(stylesXml) : [];
+    const stylesIndex = stylesXml ? StylesParser.parse(stylesXml, limits) : [];
 
     const sharedStringsXml = workbookPart("sharedStrings", "xl/sharedStrings.xml");
     const sharedStrings = sharedStringsXml ? SharedStringsParser.parse(sharedStringsXml, limits) : [];

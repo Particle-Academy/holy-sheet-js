@@ -102,7 +102,7 @@ again: call `ReadLimits` `elements()` or `part()` once for each. It takes the by
 of the part, not the decoded text, because the encoding is part of what it checks.
 
 **Read limits are counted BEFORE a part is parsed, never after.**
-`ReadLimits.worksheetPart()` and `sharedStringsPart()` run `scanXml` over the
+`ReadLimits.worksheetPart()`, `sharedStringsPart()` and `stylesPart()` run `scanXml` over the
 part's text (no nodes) before `parseXml`. Don't move a count onto the parsed
 tree: it is built first, and a 500,000-row sheet reached 6.0 GB before a
 post-parse count could refuse it. `scanXml` tokenises exactly as `walk` does,

@@ -12,6 +12,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **BREAKING (in a minor): a workbook may define at most 50,000 styles.** A small
+  crafted `.xlsx` or `.ods` could define any number of them, and each was built
+  whether a cell used it or not, so one upload could take all the memory of the
+  process that read it. The new limit, `maxStyles` in `limits`, is one total over
+  a workbook's style lists: cell formats, cell style formats, named styles, fonts,
+  fills, borders, number formats and differential formats, or the common and
+  automatic styles of an `.ods`. They are counted before one is built, on every
+  way a file is read and when an `.ots` is
+  converted. A file past the limit is a `ReadLimitExceeded` that
+  names it. **Who must act:** upgrade if you read files from other people; there is
+  nothing to set. An ordinary workbook is far below the limit. If one you trust is
+  refused, raise the limit for that read: `Agent.read(bytes, { limits: { maxStyles: 200_000 } })`.
 - The shared guide clarifies the host's choice between contents and local files.
   This package's content-only APIs keep their existing behavior; there is no
   new source option or runtime change here.

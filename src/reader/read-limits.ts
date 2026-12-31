@@ -20,6 +20,8 @@ export interface ReadLimitOptions {
   /** `<col>` elements of one sheet. */
   maxColumnDefinitions?: number;
   maxSheets?: number;
+  /** Entries of the workbook's style lists: cell formats, fonts, fills, borders and the like, or the styles of an `.ods`. */
+  maxStyles?: number;
   /** XML elements of one part, whether the read uses them or not. */
   maxElements?: number;
   /** Attributes of one XML element. */
@@ -48,6 +50,7 @@ export const DEFAULT_READ_LIMITS: Readonly<Required<ReadLimitOptions>> = Object.
   maxMergedRegions: 100000,
   maxColumnDefinitions: 16384,
   maxSheets: 10000,
+  maxStyles: 50000,
   maxElements: 8388608,
   maxAttributes: 256,
   maxNamespaceLookups: 268435456,
@@ -58,6 +61,12 @@ export const MOST_CELLS = 20000000;
 
 /** V8 holds this many entries in one Map, and a sheet's cells are one. No limit raises it. */
 const MAX_SHEET_CELLS = 16777216;
+
+/** The lists whose entries are styles, directly under the root of a part: `.xlsx`, then `.ods`. */
+const STYLE_LISTS: ReadonlySet<string> = new Set([
+  "cellXfs", "cellStyleXfs", "cellStyles", "fonts", "fills", "borders", "numFmts", "dxfs",
+  "styles", "automatic-styles",
+]);
 
 /** What a part used again counts for at least, so that tiny ones are bounded too. */
 const LEAST_REUSED_BYTES = 4096;
@@ -77,6 +86,8 @@ export class ReadLimits {
   private repeatedCellCount = 0;
   private textBytes = 0;
   private merges = 0;
+  /** The styles of each part counted so far, by name. */
+  private readonly styles = new Map<string, number>();
   private reusedBytes = 0;
   private namespaceLookups = 0;
   /** The namespace lookups of each part read so far, by name. */
@@ -147,6 +158,26 @@ export class ReadLimits {
   /** The sheets a read is about to build. */
   sheets(count: number): void {
     check("maxSheets", this.limits.maxSheets, count);
+  }
+
+  /**
+   * Count the styles of a part BEFORE it is parsed, and add them to those of the
+   * workbook's other parts. A part is counted once, however many times it is
+   * parsed. Every entry of every list counts, whether the read uses it or not.
+   * Mirrors PHP `ReadLimits::stylesPart`.
+   */
+  stylesPart(name: string, src: string): void {
+    if (this.styles.has(name)) return;
+    let count = 0;
+    let inList = false;
+    scanXml(src, 2, (depth, element) => {
+      if (depth === 1) inList = STYLE_LISTS.has(element);
+      else if (depth === 2 && inList) count++;
+    });
+    this.styles.set(name, count);
+    let all = 0;
+    for (const styles of this.styles.values()) all += styles;
+    check("maxStyles", this.limits.maxStyles, all);
   }
 
   /** Merged regions about to be built. */

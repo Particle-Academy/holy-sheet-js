@@ -2,6 +2,7 @@ import { BORDER_STYLES, CellFormat, LOCALE_DATES } from "../workbook/cell-format
 import { DATE_CODES } from "../writer/format/num-fmt-builder";
 import { NumFmtParser, type NumFmtParsed } from "./format/num-fmt-parser";
 import { asciiLower, phpTrim } from "./ods/ns";
+import type { ReadLimits } from "./read-limits";
 import { utf8Length } from "../util";
 import { at, el, els, parseXml, type XmlNode } from "./xml";
 
@@ -21,7 +22,9 @@ interface BorderRec {
 
 /** Parses xl/styles.xml → (CellFormat | null)[] by xf id. Mirrors PHP `StylesParser`. */
 export const StylesParser = {
-  parse(stylesXml: string): (CellFormat | null)[] {
+  /** The styles are counted before any is built (`maxStyles`). */
+  parse(stylesXml: string, limits: ReadLimits | null = null): (CellFormat | null)[] {
+    limits?.stylesPart("styles", stylesXml);
     const xml = parseXml(stylesXml);
     if (!xml) return [];
 
