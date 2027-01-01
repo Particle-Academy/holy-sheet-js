@@ -10,6 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.20.1] - 2027-01-01
+
 ### Fixed
 
 - **`reduce` no longer leaves old numbers in formulas.** After an edit to a cell,
@@ -26,6 +28,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `reduce(a, diff(a, b))` still equals `b`. A diff of a changed input can have one
   more `set_cell` for each formula that depends on it. Stored diffs still apply; a
   diff made by an earlier version leaves those results out.
+- One edit to a very large sheet takes longer, because the formulas have to be followed: about a second more
+  with 50,000 formulas.
 - A long list of edits to one sheet is applied much faster: the cells were copied
   for every single edit.
 
