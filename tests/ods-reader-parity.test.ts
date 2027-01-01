@@ -53,7 +53,7 @@ if (process.env.CI && !HAS_PHP) {
 describe.skipIf(!HAS_PHP)("cross-engine ODS reader parity (PHP vs TS)", () => {
   for (const name of FIXTURES) {
     it(`readers agree on ${name}, key order included`, () => {
-      const phpSchema = emptyCellsAsObject(JSON.parse(php([PHP_SCRIPT, `"${odsFixturePath(name)}"`]).toString("utf8")));
+      const phpSchema = emptyCellsAsObject(JSON.parse(php([PHP_SCRIPT, odsFixturePath(name)]).toString("utf8")));
       const tsSchema = Agent.read(odsFixture(name));
 
       expect(JSON.stringify(tsSchema, null, 1)).toBe(JSON.stringify(phpSchema, null, 1));
