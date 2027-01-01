@@ -290,7 +290,7 @@ export function parseWorksheet(src: string, cell: (node: XmlNode) => void): XmlN
     if (parents.length === 3 && ownData && node.name === "row") {
       node.children = NO_CHILDREN;
       node.text = "";
-      return node.attrs["ht"] !== undefined;
+      return node.attrs["ht"] !== undefined || node.attrs["hidden"] !== undefined;
     }
     return true;
   });

@@ -1,4 +1,5 @@
 import type { Cell } from "./cell";
+import { CellAddress } from "./cell-address";
 import type { CellComment } from "./cell-comment";
 import type { MergedRegion } from "./merged-region";
 import type { ChartRange } from "./chart-range";
@@ -42,10 +43,34 @@ export class Sheet {
     readonly charts: NormalizedChart[] = [],
     /** Data validation rules in normal form: column rules first, then the sheet's own list. */
     readonly dataValidations: NormalizedValidation[] = [],
+    readonly state: "visible" | "hidden" | "veryHidden" = "visible",
+    /** 1-based row numbers; sorted and unique. */
+    readonly hiddenRows: number[] = [],
+    /** 0-based column indexes; sorted and unique. */
+    readonly hiddenColumns: number[] = [],
   ) {}
 
   withCharts(charts: NormalizedChart[]): Sheet {
-    return new Sheet(this.name, this.cells, this.mergedRegions, this.columnWidths, this.frozenRows, this.frozenCols, this.rowHeights, this.print, charts, this.dataValidations);
+    return this.with({ charts });
+  }
+
+  /** Copy internal sheet fields without dropping visibility when charts are added. */
+  with(changes: Partial<Sheet>): Sheet {
+    const s = { ...this, ...changes };
+    return new Sheet(s.name, s.cells, s.mergedRegions, s.columnWidths, s.frozenRows, s.frozenCols,
+      s.rowHeights, s.print, s.charts, s.dataValidations, s.state, s.hiddenRows, s.hiddenColumns);
+  }
+
+  /** Last occupied row and 0-based column (cells and merges); [0, -1] if empty. */
+  extent(): [number, number] {
+    let row = 0, col = -1;
+    const touch = (address: string) => {
+      const m = /^([A-Z]+)([0-9]+)$/.exec(address);
+      if (m) { row = Math.max(row, Number(m[2])); col = Math.max(col, CellAddress.index(m[1]!)); }
+    };
+    for (const address of this.cells.keys()) touch(address);
+    for (const merge of this.mergedRegions) { touch(merge.start); touch(merge.end); }
+    return [row, col];
   }
 
   /** rowNumber → (colLetter → Cell), sorted by ascending row number. */

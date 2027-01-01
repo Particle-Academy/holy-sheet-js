@@ -91,6 +91,12 @@ export type AggOp = "sum" | "avg" | "count" | "min" | "max";
 
 export interface SheetSchema {
   name: string;
+  /** Omit for visible; veryHidden cannot be unhidden from Excel's UI. */
+  state?: "visible" | "hidden" | "veryHidden";
+  /** 1-based row numbers, up to 1048576. Read clamps to the occupied extent. */
+  hiddenRows?: number[];
+  /** 0-based column indexes, up to 16383. Read clamps to the occupied extent. */
+  hiddenColumns?: number[];
   // row-oriented mode
   columns?: ColumnSchema[];
   rows?: RowCell[][];

@@ -14,7 +14,7 @@ import { OdsStyles } from "./ods/ods-styles";
 import { paragraphs } from "./ods/ods-text";
 import { SheetNotFoundException } from "../exceptions";
 import { ReadLimits, textBytes } from "./read-limits";
-import { WorkbookSchema } from "./workbook-schema";
+import { WorkbookSchema, visibleActiveSheet } from "./workbook-schema";
 import { decodePart, parseXml, type XmlNode } from "./xml";
 
 /** Sheet bounds. A repeat past them is padding, and is not followed. */
@@ -53,6 +53,7 @@ interface SheetState {
   row: number;
   cells: Map<string, Cell>;
   merges: MergedRegion[];
+  hiddenRows: [number, number][];
 }
 
 /**
@@ -108,7 +109,12 @@ export class OdsReader {
     }
     const wanted = only === null ? tables : tables.filter((t) => (attr(t, NS.TABLE, "name") ?? "") === only);
     counted.sheets(wanted.length);
-    for (const table of wanted) sheets.push(this.readSheet(table, styles));
+    const hiddenStyles = hiddenTableStyles(contentDoc);
+    for (const table of wanted) {
+      let sheet = this.readSheet(table, styles);
+      if (hiddenStyles.has(attr(table, NS.TABLE, "style-name") ?? "")) sheet = sheet.with({ state: "hidden" });
+      sheets.push(sheet);
+    }
 
     // A read narrowed to one table is not the workbook, so it names no active sheet.
     let active: number | null = null;
@@ -120,17 +126,20 @@ export class OdsReader {
     }
 
     const meta = getText("meta.xml");
-    return new Workbook(sheets, meta === null ? {} : readMeta(meta), kind, false, active);
+    return new Workbook(sheets, meta === null ? {} : readMeta(meta), kind, false, visibleActiveSheet(sheets, active));
   }
 
   private readSheet(table: XmlNode, styles: OdsStyles): Sheet {
     const columns: ColumnStyles = [];
-    collectColumns(table, columns, { next: 0 });
+    const hiddenColumns: [number, number][] = [];
+    collectColumns(table, columns, { next: 0 }, hiddenColumns);
 
-    const state: SheetState = { row: 0, cells: new Map(), merges: [] };
+    const state: SheetState = { row: 0, cells: new Map(), merges: [], hiddenRows: [] };
     this.walkRows(table, styles, columns, state);
 
-    return new Sheet(attr(table, NS.TABLE, "name") ?? "", state.cells, state.merges);
+    const sheet = new Sheet(attr(table, NS.TABLE, "name") ?? "", state.cells, state.merges);
+    const [maxRow, maxCol] = sheet.extent();
+    return sheet.with({ hiddenRows: expandRanges(state.hiddenRows, 1, maxRow), hiddenColumns: expandRanges(hiddenColumns, 0, maxCol) });
   }
 
   private walkRows(container: XmlNode, styles: OdsStyles, columns: ColumnStyles, state: SheetState): void {
@@ -149,6 +158,7 @@ export class OdsReader {
   private readRow(row: XmlNode, styles: OdsStyles, columns: ColumnStyles, state: SheetState): void {
     const repeat = Math.max(1, phpInt(attr(row, NS.TABLE, "number-rows-repeated") ?? "1"));
     const rowStyle = attr(row, NS.TABLE, "default-cell-style-name") ?? "";
+    if (isHiddenVisibility(row)) state.hiddenRows.push([state.row + 1, state.row + repeat]);
 
     // One pass over the cells, reading each one that holds anything ONCE,
     // however many columns and rows it repeats across.
@@ -245,7 +255,7 @@ export class OdsReader {
  * Column default cell styles, one for each column up to the sheet's edge, so a
  * cell finds its own in one step however many column elements there are.
  */
-function collectColumns(container: XmlNode, columns: ColumnStyles, cursor: { next: number }): void {
+function collectColumns(container: XmlNode, columns: ColumnStyles, cursor: { next: number }, hidden: [number, number][] = []): void {
   for (const el of container.children) {
     if (el.ns === NS.TABLE && el.name === "table-column") {
       const repeat = Math.max(1, phpInt(attr(el, NS.TABLE, "number-columns-repeated") ?? "1"));
@@ -253,15 +263,36 @@ function collectColumns(container: XmlNode, columns: ColumnStyles, cursor: { nex
       if (style !== "") {
         for (let i = cursor.next; i < Math.min(cursor.next + repeat, MAX_COLUMNS); i++) columns[i] = style;
       }
+      if (isHiddenVisibility(el)) hidden.push([cursor.next, cursor.next + repeat - 1]);
       cursor.next += repeat;
     } else if (
       el.ns === NS.TABLE &&
       (el.name === "table-columns" || el.name === "table-header-columns" || el.name === "table-column-group")
     ) {
-      collectColumns(el, columns, cursor);
+      collectColumns(el, columns, cursor, hidden);
     }
     if (cursor.next >= MAX_COLUMNS) return;
   }
+}
+
+/** Expand only through the occupied extent, as PHP does for repeated ODS padding. */
+function expandRanges(ranges: [number, number][], min: number, max: number): number[] {
+  const out = new Set<number>();
+  for (const [first, last] of ranges) for (let i = Math.max(first, min); i <= Math.min(last, max); i++) out.add(i);
+  return [...out].sort((a, b) => a - b);
+}
+
+function isHiddenVisibility(node: XmlNode): boolean {
+  return ["collapse", "filter"].includes(attr(node, NS.TABLE, "visibility") ?? "");
+}
+
+function hiddenTableStyles(content: XmlNode): Set<string> {
+  const out = new Set<string>();
+  for (const style of child(content, NS.OFFICE, "automatic-styles")?.children ?? []) {
+    if (style.ns !== NS.STYLE || style.name !== "style" || attr(style, NS.STYLE, "family") !== "table") continue;
+    if (attr(child(style, NS.STYLE, "table-properties"), NS.TABLE, "display") === "false") out.add(attr(style, NS.STYLE, "name") ?? "");
+  }
+  return out;
 }
 
 /**

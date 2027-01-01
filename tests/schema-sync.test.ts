@@ -41,7 +41,7 @@ import { describe, expect, it } from "vitest";
  * only the line-ending representation is forgiven.
  */
 const SHARED_SCHEMA_SHA256 =
-  "f5dab2455ce57efc5feba948d614d41875d8164903bd68c0ca464a26b6dbb53f";
+  "186d0a9fedfe8de642c68285a599ec590fa2296dc270623a397979db47022ee8";
 
 /** Hash of the content, independent of how the checkout wrote the newlines. */
 function normalisedSha256(text: string): string {

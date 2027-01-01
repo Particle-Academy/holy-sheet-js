@@ -12,7 +12,7 @@ import { ReadLimits } from "./read-limits";
 import { RelsParser } from "./rels-parser";
 import { SharedStringsParser } from "./shared-strings-parser";
 import { StylesParser } from "./styles-parser";
-import { WorkbookSchema } from "./workbook-schema";
+import { WorkbookSchema, visibleActiveSheet } from "./workbook-schema";
 import { WorksheetParser } from "./worksheet-parser";
 import { at, decodePart, el, els, parseXml, type XmlNode } from "./xml";
 
@@ -146,6 +146,8 @@ export class XlsxReader {
         }
       }
       if (charts.length > 0) sheet = sheet.withCharts(charts);
+      const state = at(sheetEl, "state");
+      if (state === "hidden" || state === "veryHidden") sheet = sheet.with({ state });
 
       sheets.push(sheet);
       positions.push(position);
@@ -154,7 +156,7 @@ export class XlsxReader {
     const meta = this.parseDocProps(getText("docProps/core.xml"));
     // A read narrowed to one sheet is not the workbook, so it names no active sheet.
     const active = only === null && sheets.length > 0 ? activeSheet(workbookDoc, positions, position) : null;
-    return new Workbook(sheets, meta, kind, date1904, active);
+    return new Workbook(sheets, meta, kind, date1904, visibleActiveSheet(sheets, active));
   }
 
   private parseDocProps(coreXml: string | null): Record<string, unknown> {

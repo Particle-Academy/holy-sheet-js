@@ -173,9 +173,8 @@ are the ones that were slow.
 `tests/active-sheet.test.ts` runs the PHP repo's shared
 `tests/fixtures/active-sheet/cases.json` and compares the written parts with
 PHP under each `formulas` mode (`scripts/php-tobytes.php` takes an options
-file). PHP also makes the first visible sheet active when the first is hidden;
-this port has no sheet `state`, so its writer emits `bookViews` only for an
-`activeSheet` other than the first.
+file). All three writers select the first visible sheet when the first is hidden,
+and refuse an explicit active sheet that is hidden.
 
 **Numbers follow PHP, not JavaScript.** `src/util.ts` holds the PHP-semantics
 helpers (`isNumericString`, numeric-string coercion). `parseInt` / `parseFloat`

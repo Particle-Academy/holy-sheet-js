@@ -156,14 +156,17 @@ export class XlsxWriter {
       const name = this.escape(sheet.name);
       const sheetId = i + 1;
       const rId = "rId" + (i + 1);
-      sheets += `<sheet name="${name}" sheetId="${sheetId}" r:id="${rId}"/>`;
+      const state = sheet.state === "hidden" || sheet.state === "veryHidden" ? ` state="${sheet.state}"` : "";
+      sheets += `<sheet name="${name}" sheetId="${sheetId}"${state} r:id="${rId}"/>`;
     });
-    // The active tab defaults to the first sheet, so only an `activeSheet`
-    // naming another one needs saying; naming the default writes nothing, so
-    // its bytes are unchanged. (PHP also says it for a hidden first sheet; this
-    // port has no sheet state.) CC-fancy-0050.
-    const active = workbook.activeSheet ?? 0;
-    const bookViews = active !== 0 ? `<bookViews><workbookView activeTab="${active}"/></bookViews>` : "";
+    // Keep the active tab visible; ordinary first-sheet defaults keep their bytes.
+    let bookViews = "";
+    if ((workbook.sheets[0]?.state ?? "visible") !== "visible") {
+      const first = workbook.sheets.findIndex((s) => s.state === "visible");
+      if (first >= 0) bookViews = `<bookViews><workbookView firstSheet="${first}" activeTab="${workbook.activeSheet ?? first}"/></bookViews>`;
+    } else if ((workbook.activeSheet ?? 0) !== 0) {
+      bookViews = `<bookViews><workbookView activeTab="${workbook.activeSheet}"/></bookViews>`;
+    }
     return (
       '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
       '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">' +
@@ -220,12 +223,15 @@ export class XlsxWriter {
     }
 
     let colsXml = "";
-    if (sheet.columnWidths.size > 0) {
+    const hiddenCols = new Set(sheet.hiddenColumns);
+    const colIndexes = [...new Set([...sheet.columnWidths.keys(), ...sheet.hiddenColumns])].sort((a, b) => a - b);
+    if (colIndexes.length > 0) {
       colsXml = "<cols>";
-      for (const [colIdx, px] of sheet.columnWidths) {
-        const excelWidth = Math.max(1.0, (px - 5) / 7);
+      for (const colIdx of colIndexes) {
+        const px = sheet.columnWidths.get(colIdx);
+        const width = px !== undefined ? `${Math.max(1.0, (px - 5) / 7).toFixed(4)}" customWidth="1` : "8.43";
         const colNum = colIdx + 1;
-        colsXml += `<col min="${colNum}" max="${colNum}" width="${excelWidth.toFixed(4)}" customWidth="1"/>`;
+        colsXml += `<col min="${colNum}" max="${colNum}" width="${width}"${hiddenCols.has(colIdx) ? ' hidden="1"' : ""}/>`;
       }
       colsXml += "</cols>";
     }
@@ -236,6 +242,8 @@ export class XlsxWriter {
     for (const rowIndex of sheet.rowHeights.keys()) {
       if (!rows.has(rowIndex)) rows.set(rowIndex, new Map());
     }
+    const hiddenRows = new Set(sheet.hiddenRows);
+    for (const rowIndex of hiddenRows) if (!rows.has(rowIndex)) rows.set(rowIndex, new Map());
     let rowsXml = "";
     for (const [rowIndex, row] of [...rows.entries()].sort((a, b) => a[0] - b[0])) {
       let cellsXml = "";
@@ -247,7 +255,7 @@ export class XlsxWriter {
         cellsXml += this.cellXml(row.get(col)!, styles);
       }
       const height = sheet.rowHeights.get(rowIndex);
-      const ht = height !== undefined ? ` ht="${decimal(height * 0.75)}" customHeight="1"` : "";
+      const ht = (height !== undefined ? ` ht="${decimal(height * 0.75)}" customHeight="1"` : "") + (hiddenRows.has(rowIndex) ? ' hidden="1"' : "");
       rowsXml += cellsXml === "" ? `<row r="${rowIndex}"${ht}/>` : `<row r="${rowIndex}"${ht}>${cellsXml}</row>`;
     }
 

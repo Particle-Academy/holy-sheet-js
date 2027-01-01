@@ -34,6 +34,12 @@ export const WorkbookSchema = {
   },
 };
 
+export function visibleActiveSheet(sheets: Sheet[], active: number | null): number | null {
+  if (active === null || !sheets[active] || sheets[active]!.state === "visible") return active;
+  const first = sheets.findIndex(s => s.state === "visible");
+  return first < 0 ? active : first;
+}
+
 function sheetToSchema(sheet: Sheet, date1904 = false): Record<string, unknown> {
   const cells: Record<string, unknown> = {};
   for (const [address, cell] of sheet.cells) {
@@ -78,6 +84,9 @@ function sheetToSchema(sheet: Sheet, date1904 = false): Record<string, unknown> 
   if (sheet.dataValidations.length > 0) {
     out["dataValidations"] = sheet.dataValidations.map((r) => DataValidations.toSchema(r, sheet.name));
   }
+  if (sheet.state !== "visible") out.state = sheet.state;
+  if (sheet.hiddenRows.length > 0) out.hiddenRows = sheet.hiddenRows;
+  if (sheet.hiddenColumns.length > 0) out.hiddenColumns = sheet.hiddenColumns;
   return out;
 }
 

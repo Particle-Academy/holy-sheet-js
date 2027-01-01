@@ -42,8 +42,29 @@ export const WorksheetParser = {
     const columnWidths = parseColumnWidths(xml);
     const [frozenRows, frozenCols] = parseFrozen(xml);
 
-    return new Sheet(name, cells, merges, columnWidths, frozenRows, frozenCols, parseRowHeights(xml), parsePrint(xml), [],
+    const sheet = new Sheet(name, cells, merges, columnWidths, frozenRows, frozenCols, parseRowHeights(xml), parsePrint(xml), [],
       parseDataValidations(xml, name, sheetNames, definedNames, date1904, limits));
+    const [maxRow, maxCol] = sheet.extent();
+    const hiddenRows = new Set<number>();
+    for (const row of els(el(xml, "sheetData"), "row")) {
+      const r = parseInt(at(row, "r") ?? "0", 10);
+      if (r > 0 && r <= maxRow && ["1", "true"].includes(at(row, "hidden") ?? "")) hiddenRows.add(r);
+    }
+    const ranges: [number, number][] = [];
+    for (const col of els(el(xml, "cols"), "col")) {
+      if (!["1", "true"].includes(at(col, "hidden") ?? "")) continue;
+      const first = Math.max(1, parseInt(at(col, "min") ?? "0", 10));
+      const last = Math.min(maxCol + 1, parseInt(at(col, "max") ?? "0", 10));
+      if (first <= last) ranges.push([first, last]);
+    }
+    ranges.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+    const hiddenColumns: number[] = [];
+    let next = 1;
+    for (const [first, last] of ranges) {
+      for (let i = Math.max(first, next); i <= last; i++) hiddenColumns.push(i - 1);
+      next = Math.max(next, last + 1);
+    }
+    return sheet.with({ hiddenRows: [...hiddenRows].sort((a, b) => a - b), hiddenColumns });
   },
 };
 

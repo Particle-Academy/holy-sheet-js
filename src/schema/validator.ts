@@ -59,9 +59,13 @@ export class Validator {
     schema.sheets.forEach((sheet: Any, i: number) => {
       errors.push(...this.validateSheet(sheet, `sheets[${i}]`, sheetNames));
     });
+    if (schema.sheets.every((s: Any) => isPlainObject(s) && ["hidden", "veryHidden"].includes(s.state))) {
+      errors.push(error("sheets", "at least one visible sheet", "every sheet hidden", null,
+        'Excel refuses a workbook with no visible sheet. Leave `state` off (visible) on at least one.'));
+    }
 
     if (schema.activeSheet !== undefined) {
-      errors.push(...validateActiveSheet(schema.activeSheet, sheetNames));
+      errors.push(...validateActiveSheet(schema.activeSheet, sheetNames, schema.sheets));
     }
 
     return errors;
@@ -286,6 +290,27 @@ export class Validator {
       }
     }
 
+    if (Object.prototype.hasOwnProperty.call(sheet, "state") && !["visible", "hidden", "veryHidden"].includes(sheet.state)) {
+      errors.push(error(`${path}.state`, "one of: visible, hidden, veryHidden", typeOf(sheet.state), sheet.state,
+        "A hidden sheet is not shown in the tab strip; veryHidden cannot be unhidden from Excel's UI. Omit for visible."));
+    }
+    for (const [key, min, max, expected, hint] of [
+      ["hiddenRows", 1, 1048576, "a 1-based row number", "Row numbers as Excel shows them: 1 is the first row."],
+      ["hiddenColumns", 0, ColumnWidths.MAX_INDEX, "a 0-based column index", "Column indexes as columnWidths uses them: 0 is column A."],
+    ] as const) {
+      if (!Object.prototype.hasOwnProperty.call(sheet, key)) continue;
+      const value = sheet[key];
+      const list = Array.isArray(value) || (isPlainObject(value) && Object.keys(value).every((k, i) => k === String(i)));
+      if (!list) {
+        errors.push(error(`${path}.${key}`, `array of ${expected}s`, typeOf(value), value, hint));
+        continue;
+      }
+      for (const [k, v] of Object.entries(value)) {
+        if (typeof v !== "number" || !Number.isInteger(v) || v < min || v > max) {
+          errors.push(error(`${path}.${key}[${k}]`, expected, typeOf(v), v, hint));
+        }
+      }
+    }
     if (isPlainObject(sheet.cells)) {
       for (const [address, cell] of Object.entries(sheet.cells as Record<string, Any>)) {
         if (isPlainObject(cell) && isPlainObject(cell.format)) {
@@ -582,9 +607,9 @@ function validateBorders(format: Record<string, Any>, path: string): ValidationE
  * `activeSheet` names the sheet shown when the file opens: a sheet name, or the
  * `{index, name}` object read() returns (its name decides; the index is where
  * the sheet was when it was read). Mirrors PHP `Validator::validateActiveSheet`,
- * less its hidden-sheet check: this port has no sheet `state`. CC-fancy-0050.
+ * including its hidden-sheet check. CC-fancy-0050.
  */
-function validateActiveSheet(active: Any, sheetNames: string[]): ValidationError[] {
+function validateActiveSheet(active: Any, sheetNames: string[], sheets: Any[]): ValidationError[] {
   const hint =
     'Name the sheet shown when the file opens, e.g. "activeSheet": "Summary". ' +
     'The {"index", "name"} object read() returns works too; its name decides.';
@@ -609,6 +634,10 @@ function validateActiveSheet(active: Any, sheetNames: string[]): ValidationError
         `No sheet is named "${name}". Names match exactly; this workbook has: ${listed}.`,
       ),
     ];
+  }
+  if (sheets.some((s) => isPlainObject(s) && s.name === name && ["hidden", "veryHidden"].includes(s.state))) {
+    return [error("activeSheet", "a visible sheet", "hidden sheet", name,
+      `Excel opens on a visible sheet. Make "${name}" visible, or name another sheet.`)];
   }
   return [];
 }

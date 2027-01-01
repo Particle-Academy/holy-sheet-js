@@ -179,6 +179,9 @@ export class Normalizer {
       normalizePrint(sheet.print),
       normalizeCharts(sheet.charts, name, cells),
       DataValidations.forSheet(sheet, name),
+      sheet.state === "hidden" || sheet.state === "veryHidden" ? sheet.state : "visible",
+      normalizeIndexes(sheet.hiddenRows, 1, 1048576),
+      normalizeIndexes(sheet.hiddenColumns, 0, ColumnWidths.MAX_INDEX),
     );
   }
 
@@ -470,6 +473,12 @@ export class Normalizer {
 
     return value;
   }
+}
+
+/** PHP keeps only in-range integers, unique and ascending, even from a map. */
+function normalizeIndexes(value: unknown, min: number, max: number): number[] {
+  if (!Array.isArray(value) && !isPlainObject(value)) return [];
+  return [...new Set(Object.values(value).filter((n): n is number => typeof n === "number" && Number.isInteger(n) && n >= min && n <= max))].sort((a, b) => a - b);
 }
 
 /**
