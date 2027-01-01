@@ -19,6 +19,7 @@ import {
 import { SheetOpSchema } from "./sheet-op-schema";
 import { retarget } from "./sheet-references";
 import { type Dropped, StoredResults } from "./stored-results";
+import { ChartRange } from "../workbook/chart-range";
 
 /**
  * Apply `SheetOpSchema` ops to a Holy Sheet schema, returning a new schema.
@@ -39,9 +40,10 @@ import { type Dropped, StoredResults } from "./stored-results";
  * panes, meta) and the cell parts it does not carry (`computedValue`, `format`,
  * `comment`).
  *
- * The row and column ops move cells, merged regions and column widths. They do
- * not rewrite formula text: a formula that should follow an inserted row is a
- * change to that cell, and a diff records it as one.
+ * Row/column ops move cells (including comments), merges, column widths,
+ * hidden indexes, row heights, explicit chart anchors and validation targets.
+ * Frozen panes and unknown fields stay unchanged. Formulas, chart sources,
+ * validation sources, defined names and table refs are not rewritten.
  *
  * A sheet is only known by its name, so `rename_sheet` and `remove_sheet` do
  * change what names it: see `sheet-references.ts`.
@@ -377,7 +379,7 @@ function shiftRows(sheet: Obj, at: number, delta: number): Obj {
     return [col, row + delta];
   });
 
-  return remapMerges(sheet, "row", at, delta);
+  return remapMerges(remapPositions(sheet, "row", at, delta), "row", at, delta);
 }
 
 /** Insert or delete columns at 1-based column `at` (A = 1). */
@@ -421,7 +423,7 @@ function shiftColumns(sheet: Obj, at: number, delta: number): Obj {
     sheet = setOrUnset(sheet, "columnWidths", sorted, EMPTY);
   }
 
-  return remapMerges(sheet, "col", at, delta);
+  return remapMerges(remapPositions(sheet, "col", at, delta), "col", at, delta);
 }
 
 /**
@@ -470,6 +472,82 @@ function remapCells(sheet: Obj, move: (col: number, row: number) => [number, num
   }
 
   return { ...sheet, cells };
+}
+
+function shiftedIndex(number: number, at: number, delta: number): number | null {
+  if (number < at) return number;
+  return delta < 0 && number < at - delta ? null : number + delta;
+}
+
+/** Positions only; source references deliberately stay as supplied by the app. */
+function remapPositions(sheet: Obj, axis: "row" | "col", at: number, delta: number): Obj {
+  sheet = { ...sheet };
+  const hidden = axis === "row" ? "hiddenRows" : "hiddenColumns";
+  const base = axis === "row" ? 0 : 1;
+  if (Array.isArray(sheet[hidden])) {
+    const indexes: Any[] = [];
+    for (const index of sheet[hidden]) {
+      if (!Number.isInteger(index)) indexes.push(index);
+      else {
+        const to = shiftedIndex(index + base, at, delta);
+        if (to !== null) indexes.push(to - base);
+      }
+    }
+    sheet = setOrUnset(sheet, hidden, indexes, EMPTY);
+  }
+  if (axis === "row" && isArr(sheet.rowHeights)) {
+    const heights: Obj = {};
+    for (const [index, height] of entriesOf(sheet.rowHeights)) {
+      if (!isIndexKey(index)) Object.defineProperty(heights, index, { value: height, writable: true, configurable: true, enumerable: true });
+      else {
+        const to = shiftedIndex(phpInt(index), at, delta);
+        if (to !== null) heights[to] = height;
+      }
+    }
+    sheet = setOrUnset(sheet, "rowHeights", heights, EMPTY);
+  }
+  if (isArr(sheet.charts)) {
+    const charts: Obj = Array.isArray(sheet.charts) ? sheet.charts.slice() : { ...sheet.charts };
+    for (const [i, chart] of entriesOf(charts)) {
+      const position = get(chart, "position");
+      if (!isArr(position) || typeof position.from !== "string" || typeof position.to !== "string") continue;
+      const from = parseAddress(position.from);
+      const to = parseAddress(position.to);
+      if (!from || !to || from[0] >= to[0] || from[1] >= to[1]) continue;
+      let a = axis === "row" ? from[1] : from[0] + 1;
+      let b = axis === "row" ? to[1] : to[0] + 1;
+      const whole = delta < 0 && a >= at && a < at - delta && b >= at && b < at - delta;
+      if (whole) {
+        const limit = axis === "row" ? 1048576 : 16384;
+        const span = Math.min(b - a, limit - 1);
+        a = Math.max(1, Math.min(at, limit - span));
+        b = a + span;
+      } else {
+        // Rectangle corners, rather than inclusive cell-range endpoints.
+        a = shiftedIndex(a, at, delta) ?? at;
+        b = Math.max(a + 1, shiftedIndex(b, at, delta) ?? at);
+      }
+      if (axis === "row") { from[1] = a; to[1] = b; }
+      else { from[0] = a - 1; to[0] = b - 1; }
+      charts[i] = { ...chart, position: { ...position, from: letter(from[0]) + from[1], to: letter(to[0]) + to[1] } };
+    }
+    sheet.charts = charts;
+  }
+  if (Array.isArray(sheet.dataValidations)) {
+    const rules: Any[] = [];
+    for (const rule of sheet.dataValidations) {
+      const ref = get(rule, "range");
+      const range = typeof ref === "string" && !ref.includes("!") ? ChartRange.parse(ref, "") : null;
+      if (!range) { rules.push(rule); continue; }
+      const span = axis === "row" ? shiftSpan(range.r1, range.r2, at, delta) : shiftSpan(range.c1 + 1, range.c2 + 1, at, delta);
+      if (!span) continue;
+      const from = letter(axis === "col" ? span[0] - 1 : range.c1) + (axis === "row" ? span[0] : range.r1);
+      const to = letter(axis === "col" ? span[1] - 1 : range.c2) + (axis === "row" ? span[1] : range.r2);
+      rules.push({ ...rule, range: from === to ? from : from + ":" + to });
+    }
+    sheet = setOrUnset(sheet, "dataValidations", rules, EMPTY);
+  }
+  return sheet;
 }
 
 function remapMerges(sheet: Obj, axis: "row" | "col", at: number, delta: number): Obj {

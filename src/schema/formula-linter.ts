@@ -181,6 +181,7 @@ export class FormulaLinter {
     const tokens: Token[] = [];
     let i = 0;
     const len = src.length;
+    const scientificExponent = /[eE][+-]?[0-9]+/y;
 
     while (i < len) {
       const ch = src[i]!;
@@ -191,6 +192,9 @@ export class FormulaLinter {
       if (isDigit(ch) || (ch === "." && i + 1 < len && isDigit(src[i + 1]!))) {
         const start = i;
         while (i < len && (isDigit(src[i]!) || src[i] === ".")) i++;
+        scientificExponent.lastIndex = i;
+        const exponent = scientificExponent.exec(src);
+        if (/^(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)$/.test(src.slice(start, i)) && exponent && Number.isFinite(Number(src.slice(start, i) + exponent[0]))) i += exponent[0].length;
         tokens.push({ type: "NUMBER", value: src.slice(start, i) });
         continue;
       }
@@ -238,10 +242,15 @@ export class FormulaLinter {
         tokens.push({ type: "SHEET", value: src.slice(start, i) });
         continue;
       }
-      if (isAlpha(ch) || ch === "_" || ch === "$") {
+      if (isAlpha(ch) || ch === "_" || ch === "$" || ch.charCodeAt(0) >= 128) {
         const start = i;
-        while (i < len && (isAlnum(src[i]!) || src[i] === "_" || src[i] === "$" || src[i] === ".")) i++;
-        tokens.push({ type: "IDENT", value: src.slice(start, i) });
+        while (i < len && (isAlnum(src[i]!) || src[i] === "_" || src[i] === "$" || src[i] === "." || src.charCodeAt(i) >= 128)) i++;
+        const value = src.slice(start, i);
+        const unicode = /[^\x00-\x7f]/.test(value);
+        if (unicode && (src[i] !== "!" || !/^[A-Za-z_\p{L}][A-Za-z0-9_.$\p{L}\p{N}\p{M}]*$/u.test(value))) {
+          throw LinterError.syntax("unexpected non-ASCII character outside a text literal");
+        }
+        tokens.push({ type: unicode ? "SHEET" : "IDENT", value });
         continue;
       }
       // #REF!A1, a reference whose sheet was removed. Read as a sheet that
