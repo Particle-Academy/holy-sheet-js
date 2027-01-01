@@ -43,14 +43,14 @@ export const WorksheetParser = {
     const columnWidths = parseColumnWidths(xml, metadataLimits);
     const [frozenRows, frozenCols] = parseFrozen(xml);
 
-    const sheet = new Sheet(name, cells, merges, columnWidths, frozenRows, frozenCols, parseRowHeights(xml), parsePrint(xml), [],
+    const sheet = new Sheet(name, cells, merges, columnWidths, frozenRows, frozenCols, parseRowHeights(xml, metadataLimits, again), parsePrint(xml), [],
       parseDataValidations(xml, name, sheetNames, definedNames, date1904, limits));
     const [maxRow, maxCol] = sheet.extent();
     const hiddenRows = new Set<number>();
     for (const row of els(el(xml, "sheetData"), "row")) {
       const r = parseInt(at(row, "r") ?? "0", 10);
       if (r > 0 && r <= maxRow && ["1", "true"].includes(at(row, "hidden") ?? "")) {
-        if (!hiddenRows.has(r)) metadataLimits.repeatedCells(1);
+        if (again && !hiddenRows.has(r)) metadataLimits.repeatedCells(1);
         hiddenRows.add(r);
       }
     }
@@ -74,7 +74,7 @@ export const WorksheetParser = {
 };
 
 /** Rows with a CUSTOM height, in pixels (points / 0.75). Mirrors PHP WorksheetParser::parseRowHeights. */
-function parseRowHeights(xml: XmlNode): Map<number, number> {
+function parseRowHeights(xml: XmlNode, limits: ReadLimits, again: boolean): Map<number, number> {
   const out = new Map<number, number>();
   const sheetData = el(xml, "sheetData");
   if (!sheetData) return out;
@@ -83,6 +83,7 @@ function parseRowHeights(xml: XmlNode): Map<number, number> {
     const custom = at(row, "customHeight");
     const ht = at(row, "ht");
     if (r > 0 && ht !== undefined && (custom === "1" || custom === "true")) {
+      if (again && !out.has(r)) limits.repeatedCells(1);
       out.set(r, Math.round((parseFloat(ht) / 0.75) * 100) / 100);
     }
   }

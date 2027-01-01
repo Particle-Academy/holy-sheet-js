@@ -277,7 +277,7 @@ function collectColumns(container: XmlNode, columns: ColumnStyles, cursor: { nex
 /** Expand only through the occupied extent, as PHP does for repeated ODS padding. */
 function expandRanges(ranges: [number, number][], min: number, max: number, limits: ReadLimits | null): number[] {
   const clamped: [number, number][] = ranges.map(([first, last]) => [Math.max(first, min), Math.min(last, max)]);
-  limits?.expandedIndexes(clamped);
+  limits?.repeatedIndexes(clamped);
   const out = new Set<number>();
   for (const [first, last] of clamped) for (let i = first; i <= last; i++) out.add(i);
   return [...out].sort((a, b) => a - b);

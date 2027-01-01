@@ -11,10 +11,11 @@ import { countXml, scanXml } from "./xml";
 export interface ReadLimitOptions {
   maxRows?: number;
   maxColumns?: number;
+  /** Workbook data cells plus materialized XLSX widths and hidden-column indexes. */
   maxCells?: number;
   maxSharedStrings?: number;
   maxDataValidations?: number;
-  /** Repeated cells, hidden indexes and materialized column widths, across the workbook. */
+  /** Additional cell/ODS hidden-index copies and reused XLSX row metadata; stored first uses are free. */
   maxRepeatedCells?: number;
   /** Bytes of text cells share or repeat, for every cell that has it: shared strings, repeated cells, runs of spaces. */
   maxRepeatedTextBytes?: number;
@@ -209,21 +210,32 @@ export class ReadLimits {
     check("maxMergedRegions", this.limits.maxMergedRegions, this.merges);
   }
 
-  /** Cells about to be built that the file does not store one by one; `sheet()` counts them too. */
+  /** Additional copies; data-cell copies also pass through sheet(), row-metadata copies do not. */
   repeatedCells(count: number): void {
     this.repeatedCellCount += count;
     check("maxRepeatedCells", this.limits.maxRepeatedCells, this.repeatedCellCount);
   }
 
-  /** Count the union of inclusive index ranges before materializing metadata. */
+  /** Count materialized column records against maxCells, once per index in a list. */
   expandedIndexes(ranges: ReadonlyArray<readonly number[]>): void {
     let next = -Infinity;
     for (const range of [...ranges].sort((a, b) => a[0]! - b[0]! || a[1]! - b[1]!)) {
       const first = Math.max(range[0]!, next), last = range[1]!;
       if (first > last) continue;
-      const left = this.limits.maxRepeatedCells - this.repeatedCellCount;
-      this.repeatedCells(Math.min(last - first, left) + 1);
+      const left = this.limits.maxCells - this.cells;
+      this.cells += Math.min(last - first, left) + 1;
+      check("maxCells", this.limits.maxCells, this.cells);
       next = last + 1;
+    }
+  }
+
+  /** ODS ranges are disjoint; the stored occurrence is free, additional copies are not. */
+  repeatedIndexes(ranges: ReadonlyArray<readonly number[]>): void {
+    for (const [first, last] of ranges) {
+      if (last! <= first!) continue;
+      const copies = last! - first!;
+      const left = this.limits.maxRepeatedCells - this.repeatedCellCount;
+      this.repeatedCells(Math.min(copies, left + 1));
     }
   }
 
