@@ -25,8 +25,8 @@ const MAX_COLUMNS = 16384;
 const UNIX_EPOCH_SERIAL = 25569;
 
 
-/** Each column's default cell style, by index; a column without one is a hole. */
-type ColumnStyles = string[];
+/** Disjoint column-style runs, without expanding repeated padding. */
+type ColumnStyles = [first: number, last: number, style: string][];
 
 /** One cell element with what is in it, and the columns it stands for. */
 interface Run {
@@ -139,7 +139,7 @@ export class OdsReader {
 
     const sheet = new Sheet(attr(table, NS.TABLE, "name") ?? "", state.cells, state.merges);
     const [maxRow, maxCol] = sheet.extent();
-    return sheet.with({ hiddenRows: expandRanges(state.hiddenRows, 1, maxRow), hiddenColumns: expandRanges(hiddenColumns, 0, maxCol) });
+    return sheet.with({ hiddenRows: expandRanges(state.hiddenRows, 1, maxRow, this.limits), hiddenColumns: expandRanges(hiddenColumns, 0, maxCol, this.limits) });
   }
 
   private walkRows(container: XmlNode, styles: OdsStyles, columns: ColumnStyles, state: SheetState): void {
@@ -226,7 +226,7 @@ export class OdsReader {
         let format: CellFormat | null = null;
         let value: CellPrimitive = null;
         if (read !== null) {
-          const styleName = style !== "" ? style : rowStyle !== "" ? rowStyle : (columns[col] ?? "Default");
+          const styleName = style !== "" ? style : rowStyle !== "" ? rowStyle : (columnStyle(columns, col) ?? "Default");
           format = styles.cellFormat(styleName, read.type, read.currency, read.dateHasTime);
           value = read.value;
           if (read.seconds !== null) {
@@ -252,8 +252,7 @@ export class OdsReader {
 }
 
 /**
- * Column default cell styles, one for each column up to the sheet's edge, so a
- * cell finds its own in one step however many column elements there are.
+ * Store column default styles as disjoint runs, without expanding padding.
  */
 function collectColumns(container: XmlNode, columns: ColumnStyles, cursor: { next: number }, hidden: [number, number][] = []): void {
   for (const el of container.children) {
@@ -261,7 +260,7 @@ function collectColumns(container: XmlNode, columns: ColumnStyles, cursor: { nex
       const repeat = Math.max(1, phpInt(attr(el, NS.TABLE, "number-columns-repeated") ?? "1"));
       const style = attr(el, NS.TABLE, "default-cell-style-name") ?? "";
       if (style !== "") {
-        for (let i = cursor.next; i < Math.min(cursor.next + repeat, MAX_COLUMNS); i++) columns[i] = style;
+        columns.push([cursor.next, Math.min(cursor.next + repeat, MAX_COLUMNS) - 1, style]);
       }
       if (isHiddenVisibility(el)) hidden.push([cursor.next, cursor.next + repeat - 1]);
       cursor.next += repeat;
@@ -276,10 +275,24 @@ function collectColumns(container: XmlNode, columns: ColumnStyles, cursor: { nex
 }
 
 /** Expand only through the occupied extent, as PHP does for repeated ODS padding. */
-function expandRanges(ranges: [number, number][], min: number, max: number): number[] {
+function expandRanges(ranges: [number, number][], min: number, max: number, limits: ReadLimits | null): number[] {
+  const clamped: [number, number][] = ranges.map(([first, last]) => [Math.max(first, min), Math.min(last, max)]);
+  limits?.expandedIndexes(clamped);
   const out = new Set<number>();
-  for (const [first, last] of ranges) for (let i = Math.max(first, min); i <= Math.min(last, max); i++) out.add(i);
+  for (const [first, last] of clamped) for (let i = first; i <= last; i++) out.add(i);
   return [...out].sort((a, b) => a - b);
+}
+
+function columnStyle(columns: ColumnStyles, column: number): string | undefined {
+  let low = 0, high = columns.length - 1;
+  while (low <= high) {
+    const mid = Math.floor((low + high) / 2);
+    const [first, last, style] = columns[mid]!;
+    if (column < first) high = mid - 1;
+    else if (column > last) low = mid + 1;
+    else return style;
+  }
+  return undefined;
 }
 
 function isHiddenVisibility(node: XmlNode): boolean {

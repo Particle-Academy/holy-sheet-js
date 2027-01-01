@@ -14,7 +14,7 @@ export interface ReadLimitOptions {
   maxCells?: number;
   maxSharedStrings?: number;
   maxDataValidations?: number;
-  /** Cells a file repeats instead of storing: `.ods` repeat counts, and a sheet part used by a second sheet. */
+  /** Repeated cells, hidden indexes and materialized column widths, across the workbook. */
   maxRepeatedCells?: number;
   /** Bytes of text cells share or repeat, for every cell that has it: shared strings, repeated cells, runs of spaces. */
   maxRepeatedTextBytes?: number;
@@ -213,6 +213,18 @@ export class ReadLimits {
   repeatedCells(count: number): void {
     this.repeatedCellCount += count;
     check("maxRepeatedCells", this.limits.maxRepeatedCells, this.repeatedCellCount);
+  }
+
+  /** Count the union of inclusive index ranges before materializing metadata. */
+  expandedIndexes(ranges: ReadonlyArray<readonly number[]>): void {
+    let next = -Infinity;
+    for (const range of [...ranges].sort((a, b) => a[0]! - b[0]! || a[1]! - b[1]!)) {
+      const first = Math.max(range[0]!, next), last = range[1]!;
+      if (first > last) continue;
+      const left = this.limits.maxRepeatedCells - this.repeatedCellCount;
+      this.repeatedCells(Math.min(last - first, left) + 1);
+      next = last + 1;
+    }
   }
 
   /** Bytes of text (UTF-8) one more use of a shared or repeated text comes to, before it is made. */

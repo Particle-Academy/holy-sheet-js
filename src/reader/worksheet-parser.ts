@@ -5,7 +5,7 @@ import type { CellPrimitive } from "../schema/types";
 import { MergedRegion } from "../workbook/merged-region";
 import { Sheet, type PrintSetup } from "../workbook/sheet";
 import { parseDataValidations, type DefinedNames } from "./data-validations-parser";
-import { textBytes, type ReadLimits } from "./read-limits";
+import { textBytes, ReadLimits } from "./read-limits";
 import { renderSi } from "./shared-strings-parser";
 import { at, el, els, parseXml, parseWorksheet, type XmlNode } from "./xml";
 
@@ -39,7 +39,8 @@ export const WorksheetParser = {
 
     const cells = large ? streamedCells : parseCells(xml, stylesIndex, comments, sharedStrings, limits);
     const merges = parseMerges(xml);
-    const columnWidths = parseColumnWidths(xml);
+    const metadataLimits = limits ?? ReadLimits.from();
+    const columnWidths = parseColumnWidths(xml, metadataLimits);
     const [frozenRows, frozenCols] = parseFrozen(xml);
 
     const sheet = new Sheet(name, cells, merges, columnWidths, frozenRows, frozenCols, parseRowHeights(xml), parsePrint(xml), [],
@@ -48,7 +49,10 @@ export const WorksheetParser = {
     const hiddenRows = new Set<number>();
     for (const row of els(el(xml, "sheetData"), "row")) {
       const r = parseInt(at(row, "r") ?? "0", 10);
-      if (r > 0 && r <= maxRow && ["1", "true"].includes(at(row, "hidden") ?? "")) hiddenRows.add(r);
+      if (r > 0 && r <= maxRow && ["1", "true"].includes(at(row, "hidden") ?? "")) {
+        if (!hiddenRows.has(r)) metadataLimits.repeatedCells(1);
+        hiddenRows.add(r);
+      }
     }
     const ranges: [number, number][] = [];
     for (const col of els(el(xml, "cols"), "col")) {
@@ -58,6 +62,7 @@ export const WorksheetParser = {
       if (first <= last) ranges.push([first, last]);
     }
     ranges.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+    metadataLimits.expandedIndexes(ranges);
     const hiddenColumns: number[] = [];
     let next = 1;
     for (const [first, last] of ranges) {
@@ -218,7 +223,7 @@ function parseMerges(xml: XmlNode): MergedRegion[] {
   return out;
 }
 
-function parseColumnWidths(xml: XmlNode): Map<number, number> {
+function parseColumnWidths(xml: XmlNode, limits: ReadLimits): Map<number, number> {
   const given: Array<[min: number, max: number, width: number]> = [];
   for (const col of els(el(xml, "cols"), "col")) {
     if (col.attrs["customWidth"] === undefined) continue;
@@ -227,6 +232,8 @@ function parseColumnWidths(xml: XmlNode): Map<number, number> {
     const excelWidth = Number(col.attrs["width"] ?? "0");
     if (min <= max) given.push([min, max, Math.round(excelWidth * 7 + 5)]);
   }
+
+  limits.expandedIndexes(given);
 
   // Definitions may cover the same columns, and the last one counts. Each column
   // is still written once: a first pass puts the columns in the order they are
