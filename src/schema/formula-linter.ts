@@ -42,7 +42,7 @@ class LinterError extends Error {
   }
 }
 
-interface Token {
+export interface Token {
   type: "NUMBER" | "STRING" | "IDENT" | "SHEET" | "OP";
   value: string;
 }
@@ -59,6 +59,16 @@ const isSpace = (ch: string) => ch === " " || (ch >= "\t" && ch <= "\r");
 const isDigit = (ch: string) => ch >= "0" && ch <= "9";
 const isAlpha = (ch: string) => (ch >= "A" && ch <= "Z") || (ch >= "a" && ch <= "z");
 const isAlnum = (ch: string) => isAlpha(ch) || isDigit(ch);
+
+/** A formula's tokens, or null for one the linter cannot read. For `ops/formula-inputs.ts`. */
+export function formulaTokens(src: string): Token[] | null {
+  try {
+    return FormulaLinter.prototype["tokenize"](src);
+  } catch (error) {
+    if (error instanceof LinterError) return null;
+    throw error;
+  }
+}
 
 /**
  * Evaluates every formula and reports Excel-style errors. Mirrors PHP

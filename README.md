@@ -329,6 +329,8 @@ Agent.opSchema(); // JSON Schema for one op
 ```
 
 - **Exact:** `reduce(a, diff(a, b))` equals `b`, key order aside.
+- **No old results:** an edit removes the stored result (`computedValue`) of every formula that reads the changed
+  cell, unless the ops bring the new one. The spreadsheet program calculates it when the file is opened.
 - **Small:** one changed cell is one `set_cell`, and an inserted row is one
   `insert_rows` plus that row's cells. Rows and columns are aligned by content
   before cells are compared.

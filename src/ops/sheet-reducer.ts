@@ -18,6 +18,7 @@ import {
 } from "./php";
 import { SheetOpSchema } from "./sheet-op-schema";
 import { retarget } from "./sheet-references";
+import { type Dropped, StoredResults } from "./stored-results";
 
 /**
  * Apply `SheetOpSchema` ops to a Holy Sheet schema, returning a new schema.
@@ -44,154 +45,196 @@ import { retarget } from "./sheet-references";
  *
  * A sheet is only known by its name, so `rename_sheet` and `remove_sheet` do
  * change what names it: see `sheet-references.ts`.
+ *
+ * A formula's stored result goes when the ops changed something it depends on,
+ * unless they brought its new one: see `stored-results.ts`. That is decided
+ * once, after the whole list, because a diff may carry a result before the
+ * input it was computed from.
  */
 export const SheetReducer = {
   /** Sheet keys the granular ops address. A sheet with any other key is authored form. */
   CELL_FORM_KEYS: ["name", "cells", "mergedRegions", "columnWidths", "frozenRows", "frozenCols"] as readonly string[],
 
   applyAll(schema: Any, ops: readonly Any[]): Any {
-    for (const op of ops) {
-      schema = SheetReducer.apply(schema, op);
-    }
-    return schema;
+    return settled(schema, ops)[0];
   },
 
   apply(schema: Any, op: Any): Any {
-    const type = get(op, "type");
-
-    // A string naming an op type, compared strictly (PHP 2.3.2, where a loose
-    // `switch` let `type: true` remove a sheet). This port's switch was strict.
-    if (typeof type !== "string" || !(SheetOpSchema.TYPES as readonly string[]).includes(type)) {
-      return schema;
-    }
-
-    if (type === "set_workbook") {
-      return isArr(get(op, "data")) ? op.data : schema;
-    }
-
-    if (type === "set_meta") {
-      const out: Obj = { ...schema };
-      if (get(op, "meta") === null) {
-        delete out["meta"];
-      } else {
-        out["meta"] = op.meta;
-      }
-      return out;
-    }
-
-    let sheets: Any[] = isArr(get(schema, "sheets")) ? valuesOf(schema.sheets) : [];
-
-    if (type === "add_sheet") {
-      if (!isArr(get(op, "sheet"))) {
-        return schema;
-      }
-      const index = has(op, "index") ? phpInteger(op.index) : sheets.length;
-      if (index === null) {
-        return schema;
-      }
-      sheets.splice(Math.max(0, Math.min(sheets.length, index)), 0, op.sheet);
-      return { ...schema, sheets };
-    }
-
-    const at = find(sheets, phpString(get(op, "sheet") ?? ""));
-
-    if (at === null) {
-      return schema;
-    }
-
-    // Positions and counts are ints or digit strings (PHP 2.3.3). A present
-    // value that is neither skips the op: `(int)` read junk as 0, which moved a
-    // sheet to the front, inserted one there, or unfroze panes.
-    for (const field of POSITION_FIELDS) {
-      if (has(op, field) && phpInteger(op[field]) === null) {
-        return schema;
-      }
-    }
-
-    switch (type) {
-      case "remove_sheet":
-        schema = retarget({ ...schema, sheets }, at, null);
-        sheets = schema.sheets;
-        sheets.splice(at, 1);
-        break;
-
-      case "rename_sheet": {
-        const name = phpString(get(op, "name") ?? sheets[at].name);
-        schema = retarget({ ...schema, sheets }, at, name);
-        sheets = schema.sheets;
-        sheets[at] = { ...sheets[at], name };
-        break;
-      }
-
-      case "move_sheet": {
-        const [moved] = sheets.splice(at, 1);
-        const to = Math.max(0, Math.min(sheets.length, phpInteger(get(op, "toIndex") ?? at) ?? at));
-        sheets.splice(to, 0, moved);
-        break;
-      }
-
-      case "replace_sheet":
-        if (isArr(get(op, "data"))) {
-          sheets[at] = op.data;
-        }
-        break;
-
-      case "set_merged_regions":
-        sheets[at] = setOrUnset(sheets[at], "mergedRegions", get(op, "mergedRegions") ?? [], EMPTY);
-        break;
-
-      case "set_column_widths":
-        sheets[at] = setOrUnset(sheets[at], "columnWidths", get(op, "columnWidths") ?? [], EMPTY);
-        break;
-
-      case "set_frozen":
-        sheets[at] = setOrUnset(sheets[at], "frozenRows", phpInteger(get(op, "rows") ?? 0) ?? 0, 0);
-        sheets[at] = setOrUnset(sheets[at], "frozenCols", phpInteger(get(op, "cols") ?? 0) ?? 0, 0);
-        break;
-
-      case "set_cell":
-        sheets[at] = setCell(sheets[at], op);
-        break;
-
-      case "set_range":
-        sheets[at] = setRange(sheets[at], op);
-        break;
-
-      case "clear_cell": {
-        const address = asciiUpper(phpTrim(phpString(get(op, "address") ?? "")));
-        const cells = sheets[at].cells;
-        // PHP's `unset($sheet['cells'][$address])` creates nothing when the key is absent.
-        if (isArr(cells) && !Array.isArray(cells) && has(cells, address)) {
-          const copy: Obj = { ...cells };
-          delete copy[address];
-          sheets[at] = { ...sheets[at], cells: copy };
-        }
-        break;
-      }
-
-      case "insert_rows":
-        sheets[at] = shiftRows(sheets[at], position(op, "at"), Math.max(0, position(op, "count")));
-        break;
-
-      case "delete_rows":
-        sheets[at] = shiftRows(sheets[at], position(op, "at"), -Math.max(0, position(op, "count")));
-        break;
-
-      case "insert_columns":
-        sheets[at] = shiftColumns(sheets[at], position(op, "at"), Math.max(0, position(op, "count")));
-        break;
-
-      case "delete_columns":
-        sheets[at] = shiftColumns(sheets[at], position(op, "at"), -Math.max(0, position(op, "count")));
-        break;
-
-      default:
-        return schema;
-    }
-
-    return { ...schema, sheets };
+    return settled(schema, [op])[0];
   },
 };
+
+/** `SheetReducer.applyAll()`, and which stored results it dropped. For `sheet-diff.ts`. */
+export function settled(schema: Any, ops: readonly Any[]): [Any, Dropped[]] {
+  const results = new StoredResults(schema);
+  return results.settle(replay(schema, ops, results));
+}
+
+/** The ops alone, every stored result left as it is. For `sheet-diff.ts`. */
+export function replay(schema: Any, ops: readonly Any[], results: StoredResults | null = null): Any {
+  for (let i = 0, end = 0; i < ops.length; i = end) {
+    end = i + 1;
+
+    // Consecutive writes to one sheet share one copy of its cells. A copy for
+    // each write made a long diff quadratic.
+    if (get(ops[i], "type") === "set_cell") {
+      while (end < ops.length && get(ops[end], "type") === "set_cell" && get(ops[end], "sheet") === get(ops[i], "sheet")) {
+        end++;
+      }
+    }
+
+    schema = step(schema, ops[i], results, ops.slice(i, end));
+  }
+  return schema;
+}
+
+/** `run` is `op` and the `set_cell`s on its sheet right after it. */
+function step(schema: Any, op: Any, results: StoredResults | null, run: readonly Any[]): Any {
+  const type = get(op, "type");
+
+  // A string naming an op type, compared strictly (PHP 2.3.2, where a loose
+  // `switch` let `type: true` remove a sheet). This port's switch was strict.
+  if (typeof type !== "string" || !(SheetOpSchema.TYPES as readonly string[]).includes(type)) {
+    return schema;
+  }
+
+  if (type === "set_workbook") {
+    if (!isArr(get(op, "data"))) {
+      return schema;
+    }
+    results?.start(op.data);
+    return op.data;
+  }
+
+  if (type === "set_meta") {
+    const out: Obj = { ...schema };
+    if (get(op, "meta") === null) {
+      delete out["meta"];
+    } else {
+      out["meta"] = op.meta;
+    }
+    return out;
+  }
+
+  let sheets: Any[] = isArr(get(schema, "sheets")) ? valuesOf(schema.sheets) : [];
+
+  if (type === "add_sheet") {
+    if (!isArr(get(op, "sheet"))) {
+      return schema;
+    }
+    const given = has(op, "index") ? phpInteger(op.index) : sheets.length;
+    if (given === null) {
+      return schema;
+    }
+    const index = Math.max(0, Math.min(sheets.length, given));
+    sheets.splice(index, 0, op.sheet);
+    results?.added(index, op.sheet);
+    return { ...schema, sheets };
+  }
+
+  const at = find(sheets, phpString(get(op, "sheet") ?? ""));
+
+  if (at === null) {
+    return schema;
+  }
+
+  // Positions and counts are ints or digit strings (PHP 2.3.3). A present
+  // value that is neither skips the op: `(int)` read junk as 0, which moved a
+  // sheet to the front, inserted one there, or unfroze panes.
+  run = run.filter((write) => POSITION_FIELDS.every((field) => !has(write, field) || phpInteger(write[field]) !== null));
+  if (run.length === 0) {
+    return schema;
+  }
+
+  switch (type) {
+    case "remove_sheet":
+      schema = retarget({ ...schema, sheets }, at, null);
+      sheets = schema.sheets;
+      sheets.splice(at, 1);
+      results?.removed(at);
+      break;
+
+    case "rename_sheet": {
+      const name = phpString(get(op, "name") ?? sheets[at].name);
+      sheets = results?.renamed(sheets, at, name) ?? sheets;
+      schema = retarget({ ...schema, sheets }, at, name);
+      sheets = schema.sheets;
+      sheets[at] = { ...sheets[at], name };
+      break;
+    }
+
+    case "move_sheet": {
+      const [moved] = sheets.splice(at, 1);
+      const to = Math.max(0, Math.min(sheets.length, phpInteger(get(op, "toIndex") ?? at) ?? at));
+      sheets.splice(to, 0, moved);
+      results?.moved(at, to);
+      break;
+    }
+
+    case "replace_sheet":
+      if (isArr(get(op, "data"))) {
+        sheets[at] = op.data;
+        results?.replaced(at, op.data);
+      }
+      break;
+
+    case "set_merged_regions":
+      sheets[at] = setOrUnset(sheets[at], "mergedRegions", get(op, "mergedRegions") ?? [], EMPTY);
+      break;
+
+    case "set_column_widths":
+      sheets[at] = setOrUnset(sheets[at], "columnWidths", get(op, "columnWidths") ?? [], EMPTY);
+      break;
+
+    case "set_frozen":
+      sheets[at] = setOrUnset(sheets[at], "frozenRows", phpInteger(get(op, "rows") ?? 0) ?? 0, 0);
+      sheets[at] = setOrUnset(sheets[at], "frozenCols", phpInteger(get(op, "cols") ?? 0) ?? 0, 0);
+      break;
+
+    case "set_cell":
+      sheets[at] = setCells(sheets[at], run);
+      results?.wrote(at, run);
+      break;
+
+    case "set_range": {
+      const writes = rangeWrites(op);
+      sheets[at] = setCells(sheets[at], writes);
+      results?.wrote(at, writes);
+      break;
+    }
+
+    case "clear_cell": {
+      const address = asciiUpper(phpTrim(phpString(get(op, "address") ?? "")));
+      const cells = sheets[at].cells;
+      // PHP's `unset($sheet['cells'][$address])` creates nothing when the key is absent.
+      if (isArr(cells) && !Array.isArray(cells) && has(cells, address)) {
+        const copy: Obj = { ...cells };
+        delete copy[address];
+        sheets[at] = { ...sheets[at], cells: copy };
+      }
+      break;
+    }
+
+    case "insert_rows":
+    case "delete_rows":
+    case "insert_columns":
+    case "delete_columns": {
+      const start = position(op, "at");
+      const count = Math.max(0, position(op, "count"));
+      const delta = type.startsWith("insert") ? count : -count;
+      const shift = (sheet: Obj): Obj => (type.endsWith("rows") ? shiftRows : shiftColumns)(sheet, start, delta);
+      sheets[at] = shift(sheets[at]);
+      results?.shifted(at, shift);
+      break;
+    }
+
+    default:
+      return schema;
+  }
+
+  results?.touch();
+  return { ...schema, sheets };
+}
 
 /** Op fields that hold a position or a count. */
 const POSITION_FIELDS = ["index", "toIndex", "rows", "cols", "at", "count"] as const;
@@ -232,15 +275,26 @@ function setOrUnset(sheet: Obj, key: string, value: Any, empty: typeof EMPTY | 0
  *   carries one, and removed when it carries null.
  * - A null write to an absent cell, carrying nothing else, does nothing.
  */
-function setCell(sheet: Obj, op: Obj): Obj {
+function setCells(sheet: Obj, writes: readonly Any[]): Obj {
+  const cells: Obj = isArr(get(sheet, "cells")) ? { ...sheet.cells } : {};
+  let wrote = false;
+
+  for (const op of writes) {
+    wrote = writeCell(cells, op) || wrote;
+  }
+
+  return wrote ? { ...sheet, cells } : sheet;
+}
+
+/** Into `cells`, which is the caller's own copy. False when the op does nothing. */
+function writeCell(cells: Obj, op: Obj): boolean {
   // Trimmed as it is validated (PHP 2.3.2): `" a1 "` is A1, not a key of its own.
   const address = asciiUpper(phpTrim(phpString(get(op, "address") ?? "")));
 
   if (parseAddress(address) === null) {
-    return sheet;
+    return false;
   }
 
-  const cells: Obj = isArr(get(sheet, "cells")) ? { ...sheet.cells } : {};
   const existing = get(cells, address);
   const value = get(op, "value");
 
@@ -254,7 +308,7 @@ function setCell(sheet: Obj, op: Obj): Obj {
     !carries("format") &&
     !carries("comment")
   ) {
-    return sheet;
+    return false;
   }
 
   // `value` is optional in a CellData ({"formula": "SUM(A1:A3)"} is a whole
@@ -283,31 +337,28 @@ function setCell(sheet: Obj, op: Obj): Obj {
     cells[address] = cell;
   }
 
-  return { ...sheet, cells };
+  return true;
 }
 
 /**
  * fancy-sheets' `set_range`: values row-major from `start`, each written as a
  * `set_cell` with no formula. `end` is accepted and, as there, not read.
  */
-function setRange(sheet: Obj, op: Obj): Obj {
+function rangeWrites(op: Obj): Obj[] {
   const start = parseAddress(phpString(get(op, "start") ?? ""));
 
   if (start === null || !isArr(get(op, "values"))) {
-    return sheet;
+    return [];
   }
 
   const [col0, row0] = start;
-  const rows = valuesOf(op.values);
 
-  for (let r = 0; r < rows.length; r++) {
-    const row = valuesOf(isArr(rows[r]) ? rows[r] : []);
-    for (let c = 0; c < row.length; c++) {
-      sheet = setCell(sheet, { address: letter(col0 + c) + String(row0 + r), value: row[c] === undefined ? null : row[c] });
-    }
-  }
-
-  return sheet;
+  return valuesOf(op.values).flatMap((row: Any, r: number) =>
+    valuesOf(isArr(row) ? row : []).map((value, c) => ({
+      address: letter(col0 + c) + String(row0 + r),
+      value: value === undefined ? null : value,
+    })),
+  );
 }
 
 /** Insert (`delta` > 0) or delete (`delta` < 0) rows at 1-based row `at`. */

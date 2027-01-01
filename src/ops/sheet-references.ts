@@ -1,4 +1,5 @@
 import { type Any, type Obj, entriesOf, get, isArr, phpTrim } from "./php";
+import { without } from "./stored-results";
 
 /**
  * Every place in a schema that names a sheet: formulas, chart ranges, the
@@ -114,10 +115,8 @@ class References {
     if (typeof before !== "string") return cell;
     const formula = this.formula(before);
     if (formula === before) return cell;
-    const out: Obj = { ...cell, formula };
     // A rename leaves the result as it was. Without the sheet there is none.
-    if (this.to === null) delete out.computedValue;
-    return out;
+    return { ...(this.to === null ? without(cell) : cell), formula };
   }
 
   private rangeAt(holder: Any, key: string): Any {

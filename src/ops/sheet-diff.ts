@@ -1,6 +1,6 @@
 import { Agent } from "../agent";
 import { type Any, type Obj, entriesOf, get, has, isArr, isEmptyArr, parseAddress, phpString, valuesOf } from "./php";
-import { SheetReducer } from "./sheet-reducer";
+import { SheetReducer, replay, settled } from "./sheet-reducer";
 import type { SheetOp } from "./types";
 
 /**
@@ -30,6 +30,12 @@ import type { SheetOp } from "./types";
  * above a hundred others is one `insert_rows` plus the new row's cells, not a
  * hundred rewritten cells. One changed cell is one `set_cell`.
  *
+ * ## Stored results
+ *
+ * `SheetReducer` drops the stored result of a formula whose inputs changed.
+ * Where `b` still has that result, the diff carries it, after everything else:
+ * a changed input is one `set_cell`, and one more for each such formula.
+ *
  * Granular ops apply to sheets in CELL form — the form `read()` returns. A sheet
  * authored as columns/rows/theme/totals, on either side, is replaced whole when
  * it changes: those keys expand at write time into cells an op could not
@@ -51,6 +57,9 @@ export const SheetDiff = {
     }
 
     const ops = granular(a, b);
+    for (const op of resultOps(a, b, ops)) {
+      ops.push(op);
+    }
 
     if (SheetDiff.same(SheetReducer.applyAll(a, ops), b)) {
       return ops;
@@ -226,6 +235,42 @@ function sheetName(sheet: unknown): string {
   return phpString(get(sheet, "name") ?? "");
 }
 
+/**
+ * The stored results `b` keeps although `ops` change what they depend on.
+ * `SheetReducer.applyAll()` drops those unless an op brings them.
+ */
+function resultOps(a: Any, b: Any, ops: readonly SheetOp[]): SheetOp[] {
+  const sheets: Any[] = isArr(get(b, "sheets")) ? valuesOf(b.sheets) : [];
+  const dropped = new Map<number, (string | null)[]>();
+
+  for (const [index, address] of settled(a, ops)[1]) {
+    const addresses = dropped.get(index);
+    if (addresses === undefined) dropped.set(index, [address]);
+    else addresses.push(address);
+  }
+
+  const out: SheetOp[] = [];
+  for (const [index, addresses] of [...dropped].sort((x, y) => x[0] - y[0])) {
+    const sheet = sheets[index];
+    const name = sheetName(sheet);
+
+    // A cell of `rows` has no address an op could write to.
+    if (addresses.includes(null)) {
+      out.push({ type: "replace_sheet", sheet: name, data: sheet });
+      continue;
+    }
+
+    for (const address of rowMajor(addresses as string[])) {
+      const cell = get(get(sheet, "cells"), address);
+      if (isArr(cell)) {
+        out.push(setCellOp(name, address, cell, cell));
+      }
+    }
+  }
+
+  return out;
+}
+
 function granular(a: Any, b: Any): SheetOp[] {
   const sheetsA: Any[] = isArr(get(a, "sheets")) ? valuesOf(a.sheets) : [];
   const sheetsB: Any[] = isArr(get(b, "sheets")) ? valuesOf(b.sheets) : [];
@@ -290,13 +335,13 @@ function granular(a: Any, b: Any): SheetOp[] {
   });
 
   // Put the sheets in b's order.
-  let state = SheetReducer.applyAll(a, ops);
+  let state = replay(a, ops);
   namesB.forEach((name, index) => {
     const current = new Map(entriesOf(get(state, "sheets") ?? []).map(([key, sheet]) => [key, sheetName(sheet)]));
     if ((current.get(String(index)) ?? null) !== name) {
       const op: SheetOp = { type: "move_sheet", sheet: name, toIndex: index };
       ops.push(op);
-      state = SheetReducer.apply(state, op);
+      state = replay(state, [op]);
     }
   });
 
@@ -330,7 +375,7 @@ function sheetOps(sheet: Obj, target: Obj): SheetOp[] {
     const structural = structuralOps(name, work, target, axis);
     for (const op of structural) {
       ops.push(op);
-      work = applyToSheet(work, op);
+      work = applyToSheet(work, [op]);
     }
   }
 
@@ -378,12 +423,7 @@ function sheetOps(sheet: Obj, target: Obj): SheetOp[] {
 
   // Verified per sheet, so one sheet the granular ops cannot reproduce is
   // replaced without costing the rest of the workbook its small diff.
-  let result = sheet;
-  for (const op of ops) {
-    result = applyToSheet(result, op);
-  }
-
-  return SheetDiff.same(result, target) ? ops : replace;
+  return SheetDiff.same(applyToSheet(sheet, ops), target) ? ops : replace;
 }
 
 /** PHP `===`: primitives by value and type; arrays structurally. */
@@ -470,8 +510,8 @@ function lines(sheet: Obj, axis: "row" | "col"): string[] {
   return out;
 }
 
-function applyToSheet(sheet: Obj, op: SheetOp): Obj {
-  return SheetReducer.apply({ sheets: [sheet] }, op).sheets[0];
+function applyToSheet(sheet: Obj, ops: readonly SheetOp[]): Obj {
+  return replay({ sheets: [sheet] }, ops).sheets[0];
 }
 
 function isCellForm(sheet: Obj): boolean {

@@ -182,6 +182,14 @@ helpers (`isNumericString`, numeric-string coercion). `parseInt` / `parseFloat`
 do not mirror PHP's casts (`parseInt("1e5")` is 1, PHP says 100000), so reach
 for the helper, never the builtin, anywhere a value is coerced.
 
+**Stored results are dropped once, after all the ops** (`src/ops/stored-results.ts`). It compares the
+workbook before with the one after and follows the changes through `dependents.ts`.
+What one formula reads comes from `formula-inputs.ts`: a function that is not in its table
+counts as reading whatever changed, so add a function there only when its result
+depends on nothing but its arguments. `diff` appends the results `reduce` would
+drop. The three packages must drop the same ones: the cases are in
+`formula-result-cases.json`, one file with one content in each repo, pinned by hash.
+
 **The ops (`src/ops/`) mirror PHP array semantics** (`src/ops/php.ts`): `diff`
 must return PHP's op list in PHP's order for the same input, and PHP's answer
 depends on array behaviour a JS object does not have.
