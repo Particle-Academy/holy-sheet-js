@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeAll } from "vitest";
-import { execFileSync } from "node:child_process";
+import type { ExecFileSyncOptions } from "node:child_process";
+import { runPhp } from "./php-process";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -23,8 +24,8 @@ import { Agent } from "../src";
 
 const PHP_SCRIPT = join(__dirname, "..", "scripts", "php-describe.php");
 
-function php(args: string[], opts: Parameters<typeof execFileSync>[2] = {}): Buffer {
-  return execFileSync("php", args, { shell: true, ...opts }) as Buffer;
+function php(args: string[], opts: ExecFileSyncOptions = {}): Buffer {
+  return runPhp(args, opts);
 }
 
 function phpAvailable(): boolean {

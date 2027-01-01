@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { execFileSync } from "node:child_process";
+import type { ExecFileSyncOptions } from "node:child_process";
+import { runPhp } from "./php-process";
 import { join } from "node:path";
 import { Agent } from "../src";
 import { odsFixture, odsFixturePath } from "./ods-fixtures";
@@ -19,8 +20,8 @@ import { odsFixture, odsFixturePath } from "./ods-fixtures";
 const PHP_SCRIPT = join(__dirname, "..", "scripts", "php-describe.php");
 const FIXTURES = ["workbook.ods", "native.ods", "edge.ods", "workbook.xlsx"];
 
-function php(args: string[], opts: Parameters<typeof execFileSync>[2] = {}): Buffer {
-  return execFileSync("php", args, { shell: true, ...opts }) as Buffer;
+function php(args: string[], opts: ExecFileSyncOptions = {}): Buffer {
+  return runPhp(args, opts);
 }
 
 function phpAvailable(): boolean {

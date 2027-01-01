@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeAll } from "vitest";
-import { execFileSync } from "node:child_process";
+import type { ExecFileSyncOptions } from "node:child_process";
+import { runPhp } from "./php-process";
 import { mkdtempSync, writeFileSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -12,9 +13,9 @@ import { Agent, CellAddress, unzipSync } from "../src";
 
 const PHP_SCRIPT = join(__dirname, "..", "scripts", "php-tobytes.php");
 
-// `php` may only resolve through the shell (Herd shims etc.), so run with shell:true.
-function php(args: string[], opts: Parameters<typeof execFileSync>[2] = {}): Buffer {
-  return execFileSync("php", args, { shell: true, ...opts }) as Buffer;
+// Resolve PATH shims once, then pass the oracle arguments to PHP directly.
+function php(args: string[], opts: ExecFileSyncOptions = {}): Buffer {
+  return runPhp(args, opts);
 }
 
 function phpAvailable(): boolean {

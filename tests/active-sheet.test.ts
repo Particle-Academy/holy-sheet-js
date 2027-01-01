@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeAll } from "vitest";
-import { execFileSync } from "node:child_process";
+import type { ExecFileSyncOptions } from "node:child_process";
+import { runPhp } from "./php-process";
 import { existsSync, mkdtempSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -147,8 +148,8 @@ describe("active sheet + formulas option (shared cases)", () => {
 // as tests/parity.test.ts does.
 const PHP_SCRIPT = join(__dirname, "..", "scripts", "php-tobytes.php");
 
-function php(args: string[], opts: Parameters<typeof execFileSync>[2] = {}): Buffer {
-  return execFileSync("php", args, { shell: true, ...opts }) as Buffer;
+function php(args: string[], opts: ExecFileSyncOptions = {}): Buffer {
+  return runPhp(args, opts);
 }
 
 function phpAvailable(): boolean {

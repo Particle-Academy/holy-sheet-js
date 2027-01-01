@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeAll } from "vitest";
-import { execFileSync } from "node:child_process";
+import { runPhp } from "./php-process";
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -22,7 +22,7 @@ const CALLS: Any[] = JSON.parse(readFileSync(TABLES, "utf8")).calls;
 
 function phpAvailable(): boolean {
   try {
-    execFileSync("php", ["--version"], { shell: true, stdio: "ignore" });
+    runPhp(["--version"], { stdio: "ignore" });
     return true;
   } catch {
     return false;
@@ -46,7 +46,7 @@ describe.skipIf(!HAS_PHP)("CSV parity (PHP vs TS)", () => {
     const dir = mkdtempSync(join(tmpdir(), "holy-sheet-csv-"));
     const file = join(dir, "calls.json");
     writeFileSync(file, JSON.stringify(CALLS));
-    php = JSON.parse(execFileSync("php", [PHP_SCRIPT, file], { shell: true }).toString("utf8"));
+    php = JSON.parse(runPhp([PHP_SCRIPT, file]).toString("utf8"));
   });
 
   it("compared every call", () => {
