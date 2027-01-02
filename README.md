@@ -51,6 +51,9 @@ Python CSV reader.
 
 ## API
 
+Small ZIP64 archives from streaming writers are supported. The same configurable
+archive limits apply to their actual sizes; inconsistent metadata is refused.
+
 Spreadsheet reads and `unzipSync` validate ZIP structure, CRC, unique safe names
 and expansion before XML parsing. Unsafe ZIPs throw exported `ArchiveRefused`
 with a bounded `reason`; ordinary non-spreadsheet formats retain
