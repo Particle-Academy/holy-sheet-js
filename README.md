@@ -216,7 +216,7 @@ where a streaming reader is needed, and this package does not have one.
 (`{rows: [{cells: [{t, v, colSpan?, rowSpan?}]}]}`) as RFC 4180 CSV, byte for
 byte as PHP's `Exchange\Csv::toCsv()`, and returns `{text, report}`.
 Formula-injection escaping is on by default: a string or error field starting
-with `=`, `+`, `-`, `@`, TAB or CR gets a leading `'` and is reported
+with a formula lead, including behind invisible or control characters, gets a leading `'` and is reported
 `csv-escaped`. Turn it off only from host code, never from agent input.
 
 ### Borders

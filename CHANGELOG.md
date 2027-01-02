@@ -10,6 +10,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.20.3] - 2027-01-02
+
+### Security
+
+- The CSV formula guard now also covers cells that start with invisible or control characters.
+
 ## [2.20.2] - 2027-01-01
 
 ### Security

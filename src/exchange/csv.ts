@@ -7,7 +7,7 @@ import { phpInt, phpIsNumeric } from "../reader/ods/ns";
  * to PHP's bytes and report by tests/csv-parity.test.ts.
  *
  * Formula-injection escaping is ON by default: a `string` or `error` field
- * beginning with `=`, `+`, `-`, `@`, TAB or CR is prefixed with `'` before it
+ * beginning with a formula lead (also behind controls or invisible text) is prefixed with `'` before it
  * is quoted, and reported `csv-escaped`. Numbers are never escaped. Only the
  * host turns it off (`escapeFormulas: false`).
  *
@@ -28,7 +28,7 @@ export class OptionsInvalid extends Error {
 }
 
 export interface CsvOptions {
-  /** Prefix a leading `= + - @ TAB CR` in a string or error field with `'`. Default true. */
+  /** Guard formula leads in string/error text, preserving its complete value. Default true. */
   escapeFormulas?: boolean;
   /** Write what a spreadsheet shows (`text`, or the number `format`) instead of the canonical value. Default false. */
   display?: boolean;
@@ -48,7 +48,18 @@ export interface ConversionReport {
 
 type Any = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 
-const LEADS = new Set(["=", "+", "-", "@", "\t", "\r"]);
+const LEADS = new Set(["=", "+", "-", "@", "\t", "\r", "\n"]);
+// Same invisible characters as PHP Guard::INVISIBLE, plus controls and spaces.
+const FORMULA_PREFIX = /^([\u0000-\u0020\u007F\u00A0\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF\u180E\u061C\u{E0000}-\u{E007F}]*)([=+@-])/u;
+
+function needsFormulaEscape(text: string): boolean {
+  if (text === "") return false;
+  if (LEADS.has(text[0]!)) return true;
+  const match = FORMULA_PREFIX.exec(text);
+  if (!match) return false;
+  // Spaces keep signed prose literal; only the decision ignores a prefix.
+  return match[2] === "=" || match[2] === "@" || (!match[1]!.includes(" ") && !match[1]!.includes("\u00A0"));
+}
 const WHERE_CAP = 16;
 const SYMBOLS: Record<string, string> = {
   USD: "$", EUR: "€", GBP: "£", JPY: "¥", CNY: "¥", INR: "₹",
@@ -109,7 +120,7 @@ export const Csv = {
         } else {
           f = canonical(t, cell["v"] ?? null);
         }
-        if (escape && (t === "string" || t === "error") && f !== "" && LEADS.has(f[0]!)) {
+        if (escape && (t === "string" || t === "error") && needsFormulaEscape(f)) {
           f = "'" + f;
           add("csv-escaped", cp);
         }
